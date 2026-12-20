@@ -1,0 +1,22 @@
+# Generated binaries, packages and runtime data
+/out/
+/out-*/
+/orchard-demo/
+/clean/
+/NeoX test */
+/xmoonb tests */
+*.dll
+*.exe
+*.lib
+*.exp
+*.obj
+*.o
+*.so
+*.pdb
+*.zip
+*.log
+__pycache__/
+*.py[cod]
+.venv/
+.vs/
+.env
