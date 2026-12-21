@@ -35,7 +35,14 @@ def original():
     lines = (ROOT / "tests/original.sha256").read_text(encoding="ascii").splitlines()
     for line in lines:
         digest, name = line.split()
-        if hashlib.sha256((SRC / "overlay" / name).read_bytes()).hexdigest() != digest:
+        data = (SRC / "overlay" / name).read_bytes()
+        if name == "nxe_view.inl":
+            # Only the displayed version differs from the archived UI.
+            current = b'ImGui::TextDisabled("1.0");'
+            if data.count(current) != 1:
+                raise SystemExit("Incorrect panel version")
+            data = data.replace(current, b'ImGui::TextDisabled("1.2");')
+        if hashlib.sha256(data).hexdigest() != digest:
             raise SystemExit("Changed original Explorer file: " + name)
     print(f"Verified {len(lines)} original NeoX Explorer files", flush=True)
 

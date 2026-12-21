@@ -115,7 +115,7 @@ def smoke(game, mode):
             assert expected in logs(), logs()
             assert not callbacks and engine.frame(None) == 0
             return
-        assert "neoxexplorer 1.2.0 active" in logs()
+        assert "neoxexplorer 1.0.0 active" in logs()
         if mode == "worker":
             assert "starting on native worker" in logs()
         elif mode == "python":

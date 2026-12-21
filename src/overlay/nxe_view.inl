@@ -210,7 +210,7 @@ static void draw_navbar() {
     if (ImGui::Begin("##NXENav",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|
                 ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("NXE");
-        ImGui::SameLine(); ImGui::TextDisabled("1.2");
+        ImGui::SameLine(); ImGui::TextDisabled("1.0");
         auto toggle = [](const char* label, bool& open) {
             ImGui::SameLine(); if (button(label,open)) open = !open;
         };

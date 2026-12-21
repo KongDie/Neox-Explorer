@@ -171,7 +171,7 @@ class Explorer final : public xmoonb::Mod {
 public:
     void onLoad(xmoonb::Context& ctx) override {
         ctx.listen("neox.ready");
-        ctx.log("NeoX Explorer 1.2.0 | original ImGui / DX11");
+        ctx.log("NeoX Explorer 1.0.0 | original ImGui / DX11");
     }
 
     void onEvent(xmoonb::Context& ctx, const std::string& sender,
@@ -255,4 +255,4 @@ public:
         ctx.log("Explorer stopped");
     }
 };
-XMOONB_MOD(Explorer, "neoxexplorer", "NeoX Explorer", "1.2.0", "")
+XMOONB_MOD(Explorer, "neoxexplorer", "NeoX Explorer", "1.0.0", "")

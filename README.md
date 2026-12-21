@@ -2,9 +2,9 @@
 
 **游戏内 ImGui 调试器 · Direct3D 11 · Windows x64**
 
-[下载 1.2.0 安装包](https://github.com/KongDie/Neox-Explorer/releases/download/v1.2.0/NeoxExplorer-win-x64.zip) · [单独下载 DLL](https://github.com/KongDie/Neox-Explorer/releases/download/v1.2.0/NeoxExplorer.dll) · [公开源码与校验值](https://github.com/KongDie/Neox-Explorer/releases/tag/v1.2.0) · [XMoonB](https://github.com/KongDie/XMoonB)
+[下载 1.0.0 安装包](https://github.com/KongDie/Neox-Explorer/releases/download/v1.0.0/NeoxExplorer-win-x64.zip) · [单独下载 DLL](https://github.com/KongDie/Neox-Explorer/releases/download/v1.0.0/NeoxExplorer.dll) · [公开源码与校验值](https://github.com/KongDie/Neox-Explorer/releases/tag/v1.0.0) · [XMoonB](https://github.com/KongDie/XMoonB)
 
-NeoX Explorer 在游戏画面中显示原版 NXE 1.2 面板。用 **F7** 或 **Insert** 切换显示。左侧浏览场景和搜索对象，中间检查属性、方法和执行 Python，右侧查看日志。顶部可以单独打开 Watch、恢复面板或重置布局。
+NeoX Explorer 在游戏画面中显示原版 NXE 1.0 面板。用 **F7** 或 **Insert** 切换显示。左侧浏览场景和搜索对象，中间检查属性、方法和执行 Python，右侧查看日志。顶部可以单独打开 Watch、恢复面板或重置布局。
 
 ![原版 ImGui 面板在 DX11 测试宿主中展开 Running Scene、选中 Button 并运行控制台表达式](docs/preview.png)
 
@@ -12,7 +12,7 @@ NeoX Explorer 在游戏画面中显示原版 NXE 1.2 面板。用 **F7** 或 **I
 
 ## 安装与升级
 
-1. 关闭宿主，备份原有模组和配置。安装 [XMoonB 3.0 Preview 2](https://github.com/KongDie/XMoonB/releases/tag/v3.0.0-preview.2)。已有这个版本的用户可以直接更新插件。
+1. 关闭宿主，备份原有模组和配置。安装 [XMoonB 3.0 Preview 1](https://github.com/KongDie/XMoonB/releases/tag/v3.0.0-preview.1)。使用旧整合包的用户请重新下载框架，核对校验值后更新启动 DLL。
 2. 把 `NeoxExplorer-win-x64.zip` 解压到游戏目录下的 `XMoonB` 文件夹。也可只将 `NeoxExplorer.dll` 放进 `XMoonB/plugin/`。只需安装一份。
 3. 启动后等待第一帧 DX11 画面。沿用原版默认显示的设置，按一次 **F7 / Insert** 隐藏，再按一次恢复。数据源初始化完成后，顶部状态由 `Waiting` 变成 `Ready`。
 
@@ -25,9 +25,9 @@ NeoX Explorer 在游戏画面中显示原版 NXE 1.2 面板。用 **F7** 或 **I
       └─ NeoxExplorer.dll            调试器的全部运行文件
 ```
 
-**从 1.0.0 升级**　备份后替换同名插件。1.2.0 恢复游戏内 ImGui 版。旧版独立窗口仍保留在 [1.0.0 历史版本](https://github.com/KongDie/Neox-Explorer/releases/tag/v1.0.0)。
+**从独立窗口版升级**　请先备份旧插件，重新下载并替换同名 DLL。旧版和新版可能显示相同版本号，请核对本次发布的校验值。新版在游戏画面中显示 ImGui 面板。
 
-**从旧版整合包升级**　保留原始脚本备份。由框架提供唯一的 `version.dll`，插件直接读取 DLL 内嵌的 `neox_explorer_core.py`。无需在游戏目录另放脚本。Preview 1 的六个 `tools.*.xmb.dll` 属于旧桌面工具，若仍在插件目录可移至备份目录。请保留其他模组。
+**从旧版整合包升级**　保留原始脚本备份。由框架提供唯一的 `version.dll`，插件直接读取 DLL 内嵌的 `neox_explorer_core.py`。无需在游戏目录另放脚本。旧整合包中的六个 `tools.*.xmb.dll` 属于旧桌面工具，若仍在插件目录可移至备份目录。请保留其他模组。
 
 ## 使用
 
@@ -51,7 +51,7 @@ NeoX Explorer 在游戏画面中显示原版 NXE 1.2 面板。用 **F7** 或 **I
 
 | 日志片段 | 含义 |
 | --- | --- |
-| `neoxexplorer 1.2.0 active` | 框架已载入插件。若没有这行，检查 DLL 路径、重复插件和禁用列表。 |
+| `neoxexplorer 1.0.0 active` | 框架已载入插件。若没有这行，检查 DLL 路径、重复插件和禁用列表。 |
 | `Waiting for DX11 Present` | 等待 DX11 画面。一直停在这里时，先核对宿主渲染后端。 |
 | `ImGui visible` 或 `ImGui hidden` | 已在 DX11 画面显示或隐藏面板。试按 Insert 可检查 F7 是否被占用。 |
 | `Embedded neox_explorer_core.py ready` | 已接通原版提交与轮询接口。若出现导入错误，检查日志中的缺失模块。 |
@@ -60,7 +60,7 @@ NeoX Explorer 在游戏画面中显示原版 NXE 1.2 面板。用 **F7** 或 **I
 
 ## 源码与构建
 
-[原版面板和数据接口](src/overlay/)中的八个 `nxe_*` 文件按原始字节保存，[校验清单](tests/original.sha256) 用于回归核对。原版 DX11 部分拆至 [dx11.inl](src/overlay/dx11.inl)，[插件入口](src/plugin.cpp) 通过 XMoonB 接收引擎就绪事件、管理资源和日志。框架和插件分别发布。
+[原版面板和数据接口](src/overlay/)中的八个 `nxe_*` 文件沿用原始实现，仅更新了导航栏版本号，[校验清单](tests/original.sha256) 用于回归核对。原版 DX11 部分拆至 [dx11.inl](src/overlay/dx11.inl)，[插件入口](src/plugin.cpp) 通过 XMoonB 接收引擎就绪事件、管理资源和日志。框架和插件分别发布。
 
 **构建所需的外部文件**　公开仓库和源码 ZIP 不含 `neox_explorer_core.py`。原版 Python 核心只随预编译 DLL 分发，DLL 资源不提供保密保护。使用已发布的插件无需另找脚本。自行构建或运行集成测试需要单独持有原脚本，请将其保存在仓库外。
 
