@@ -1,6 +1,5 @@
 """Exercise both release archives in a private test process with a hidden DX11 surface."""
 import ctypes as C
-import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -52,11 +51,11 @@ def mock_game():
     return callbacks
 
 
-def verify_core(core, pump):
+def verify_handlers(pkg, pump):
     def query(action, **payload):
-        core.nxe_submit(702, action, json.dumps(payload))
+        pkg.dispatch.nxe_submit(702, action, json.dumps(payload))
         pump()
-        reply, = json.loads(core.nxe_poll())
+        reply, = json.loads(pkg.dispatch.nxe_poll())
         assert reply["id"] == 702 and reply["ok"] and reply["action"] == action, reply
         return reply["data"]
 
@@ -65,6 +64,11 @@ def verify_core(core, pump):
     child, = query("children", oid=root["oid"])["items"]
     assert "Button" in child["label"]
     assert query("inspect", oid=child["oid"])["type"] == "Widget"
+    match, = query("search", scope="ui", query="Button")["results"]
+    assert match["oid"] == child["oid"]
+    sys.modules["math3d"].vector = lambda *xyz: xyz
+    assert query("set", oid=child["oid"], op="m3d_pos", val=[1, 2, 3])["ok"]
+    assert pkg.state.env["sel"].position == (1., 2., 3.)
     assert "Button" in query("eval", code="sel.getName()", guard=True)["output"]
     assert "42" in query("eval", code="6*7")["output"]
     assert query("eval", code="print('中文')")["stdout"].strip() == "中文"
@@ -80,7 +84,7 @@ def verify_core(core, pump):
         scene.kids[:] = [Widget(str(index))]
         page, = query("sync", branches=[branch])["pages"]
         assert page["items"][0]["label"].startswith(str(index) + " ")
-        assert len(core._obj_map) == len(core._id_map) == 2
+        assert len(pkg.state.objects) == len(pkg.state.object_ids) == 2
     scene.kids[:] = [Widget(str(i)) for i in range(2001)]
     update = query("sync", branches=[branch])
     assert update["oversized"] == [root["oid"]] and not update["pages"]
@@ -94,11 +98,11 @@ def verify_core(core, pump):
     scene.kids[1].kids.append(scene.kids[0].kids.pop())
     moved = query("sync", branches=pair)
     assert moved["pages"][1]["items"][0]["oid"] == moving["oid"]
-    assert core._console_env["sel"] is scene.kids[1].kids[0]
+    assert pkg.state.env["sel"] is scene.kids[1].kids[0]
     print("PASS 1000 replacements / large branch fallback / move between parents", flush=True)
 
 
-def receive(engine, core, pump, history, action, start, data=None):
+def receive(engine, pkg, pump, history, action, start, data=None):
     # Both the framework callback and engine timer are asynchronous.
     # Observe completed engine requests without racing nxe_poll for replies.
     end = time.monotonic() + 3
@@ -106,14 +110,14 @@ def receive(engine, core, pump, history, action, start, data=None):
         pump()
         assert engine.frame(data) > 10000
         matches = [r for name, r in history[start:] if name == action]
-        if matches and not core._out_list:
+        if matches and not pkg.dispatch._out_list:
             assert engine.frame(data) > 10000
             return matches[-1]
         time.sleep(.015)
-    raise AssertionError((action, [name for name, row in history[start:]], core._in_queue.qsize()))
+    raise AssertionError((action, [name for name, row in history[start:]], pkg.dispatch._in_queue.qsize()))
 
 
-def exercise_panels(engine, core, pump, data, history):
+def exercise_panels(engine, pkg, pump, data, history):
     # The fixture has a fixed 1280x720 client area. Drive the original
     # ImGui controls, without using the desktop's cursor or keyboard.
     def click(x, y, action=None):
@@ -122,10 +126,10 @@ def exercise_panels(engine, core, pump, data, history):
             engine.mouse(x, y, state)
             assert engine.frame(None) > 10000
         if action:
-            return receive(engine, core, pump, history, action, start, data)
+            return receive(engine, pkg, pump, history, action, start, data)
 
     def live():
-        return receive(engine, core, pump, history, "sync", len(history), data)
+        return receive(engine, pkg, pump, history, "sync", len(history), data)
 
     assert "Button" in click(30, 208, "children")["items"][0]["label"]
     inspected = click(100, 236, "inspect")
@@ -144,22 +148,22 @@ def exercise_panels(engine, core, pump, data, history):
     assert page["items"][1]["oid"] == inspected["oid"]
     assert "Renamed" in page["items"][1]["label"]
     assert update["scalars"]["name"] == repr("Renamed")
-    assert core._console_env["sel"] is button
+    assert pkg.state.env["sel"] is button
     # Click the newly inserted first row. Its identity has changed.
     assert click(100, 236, "inspect")["oid"] == page["items"][0]["oid"]
-    assert core._console_env["sel"] is scene.kids[0]
+    assert pkg.state.env["sel"] is scene.kids[0]
     start = len(history)
     click(100, 264)
     click(100, 236)
-    wait(lambda: core._in_queue.qsize() >= 2, 3)
-    final = receive(engine, core, pump, history, "inspect", start, data)
+    wait(lambda: pkg.dispatch._in_queue.qsize() >= 2, 3)
+    final = receive(engine, pkg, pump, history, "inspect", start, data)
     assert final["oid"] == page["items"][0]["oid"]
-    assert core._console_env["sel"] is scene.kids[0]
+    assert pkg.state.env["sel"] is scene.kids[0]
     print("PASS quick selection changes before the next engine tick", flush=True)
     del scene.kids[0]
     update = live()
     assert page["items"][0]["oid"] in update["retired"]
-    assert core._console_env["sel"] is None
+    assert pkg.state.env["sel"] is None
     assert update["pages"][0]["total"] == 1
     button.name = "Button"
     click(30, 208)  # collapse Running Scene
@@ -199,7 +203,7 @@ def exercise_panels(engine, core, pump, data, history):
     assert update["roots"][1]["label"] == "[3D] Active Scene"
     detail = click(100, 236, "inspect")
     assert detail["type"] == "Scene", detail
-    assert core._console_env["sel"] is active
+    assert pkg.state.env["sel"] is active
     assert any(row["name"] == "heavy" and not row["editable"] for row in detail["attrs"])
     assert any(row["name"] == "get_models" for row in detail["methods"])
     assert not calls, calls
@@ -207,7 +211,7 @@ def exercise_panels(engine, core, pump, data, history):
     current_id = detail["oid"]
     active = Scene()
     changed = live()
-    assert current_id in changed["retired"] and core._console_env["sel"] is None
+    assert current_id in changed["retired"] and pkg.state.env["sel"] is None
     assert changed["roots"][1]["oid"] != current_id
     assert not calls
     del world.get_active_scene, world.get_scene_list
@@ -219,7 +223,7 @@ def exercise_panels(engine, core, pump, data, history):
     assert engine.frame(None) == 0
     time.sleep(.6)
     assert engine.frame(None) == 0
-    assert core._in_queue.empty()
+    assert pkg.dispatch._in_queue.empty()
     engine.key(0x76)
     assert engine.frame(None) > 10000
     live()
@@ -228,6 +232,8 @@ def exercise_panels(engine, core, pump, data, history):
 
 def smoke(game, mode):
     callbacks = mock_game()
+    if mode == "worker":
+        del sys.modules["game_kernel"]
     root = game / "XMoonB"
     log = game / "XMoonB/LogOutput.log"
 
@@ -251,7 +257,7 @@ def smoke(game, mode):
             assert expected in logs(), logs()
             assert not callbacks and engine.frame(None) == 0
             return
-        assert "neoxexplorer 1.3.0 active" in logs()
+        assert "neoxexplorer 1.3.1 active" in logs()
         if mode == "worker":
             assert "starting on native worker" in logs()
         elif mode == "python":
@@ -263,32 +269,36 @@ def smoke(game, mode):
             assert len(callbacks) == 1 and callbacks[0][0] == .02
         assert engine.frame(None) >= 0
         if callbacks:
-            core = sys.modules["__main__"]._xmb_nxe_core
+            pkg = sys.modules["_xmb_nxe"]
+            assert pkg._ready and not hasattr(sys.modules["__main__"], "_xmb_nxe_core")
+            assert callbacks[0][1] is pkg.dispatch._pump
+            if mode == "worker":
+                assert pkg.state.env["GK"] is None and "game_kernel" not in sys.modules
             pump = callbacks[0][1]
             history = []
-            for name, handler in list(core._HANDLERS.items()):
+            for name, handler in list(pkg.dispatch._HANDLERS.items()):
                 def record(payload, fn=handler, action=name):
                     result = fn(payload)
                     history.append((action, result))
                     return result
-                core._HANDLERS[name] = record
-            startup = receive(engine, core, pump, history, "roots", 0)
+                pkg.dispatch._HANDLERS[name] = record
+            startup = receive(engine, pkg, pump, history, "roots", 0)
             assert startup["roots"][0]["label"] == "[UI] Running Scene"
         data = C.create_string_buffer(1280*720*4)
         counts = [engine.frame(data)]
         if mode == "python":
-            exercise_panels(engine, core, pump, data, history)
+            exercise_panels(engine, pkg, pump, data, history)
         if mode == "worker":
             for x, y, action in ((30, 208, "children"), (100, 236, "inspect")):
                 start = len(history)
                 for mouse in (0, 1, -1):
                     engine.mouse(x, y, mouse)
                     assert engine.frame(None) > 10000
-                receive(engine, core, pump, history, action, start, data)
-            assert core._console_env["sel"].name == "Button"
+                receive(engine, pkg, pump, history, action, start, data)
+            assert pkg.state.env["sel"].name == "Button"
         if mode in ("python","worker"):
             assert "MCP ready" not in logs()
-            mcp_smoke.exercise(root, engine, core, pump, data, logs, mode)
+            mcp_smoke.exercise(root, engine, pkg, pump, data, logs, mode)
         for key in (0x76, 0x76, 0x2D, 0x2D):  # F7, F7, Insert, Insert
             engine.key(key)
             counts.append(engine.frame(None))
@@ -307,20 +317,65 @@ def smoke(game, mode):
             engine.finish()
     if callbacks:
         pump()
-        core.nxe_poll()
-        verify_core(core, pump)
+        pkg.dispatch.nxe_poll()
+        verify_handlers(pkg, pump)
+        if mode == "worker":
+            # Some hosts publish their managers only after scene startup.
+            kernel = sys.modules["game_kernel"] = types.ModuleType("game_kernel")
+            kernel.g_ui_mgr = object()
+            pkg.dispatch.nxe_submit(703, "roots", "{}")
+            pump()
+            reply, = json.loads(pkg.dispatch.nxe_poll())
+            assert reply["ok"] and pkg.state.env["GK"] is kernel
+            assert "[Core] UIManager" in [row["label"] for row in reply["data"]["roots"]]
+            pkg.state.env["GK"] = None
+            pump()
+            assert pkg.state.env["GK"] is None
+            print("PASS absent and late game_kernel", flush=True)
 
 
-def verify(framework, core_path, out):
+def verify_modules(build, dll, contents):
+    sources = build.module_sources()
+    assert set(build.MODULES) == {p.stem for p in (build.SRC / "_xmb_nxe").glob("*.py")}
+    build.check_modules(contents, sources)
+    assert b"neox_explorer_core.py" not in contents
+    kernel = C.WinDLL("kernel32")
+    load = kernel.LoadLibraryExW
+    load.argtypes = [C.c_wchar_p, C.c_void_p, C.c_ulong]
+    load.restype = C.c_void_p
+    find = kernel.FindResourceW
+    find.argtypes = [C.c_void_p, C.c_void_p, C.c_void_p]
+    find.restype = C.c_void_p
+    handle = load(str(dll), None, 0x22)  # Inspect PE resources without running DllMain.
+    assert handle
+    try:
+        assert find(handle, C.c_wchar_p("XMOONB_ABI2"), 10)
+        assert not find(handle, 101, 10)
+    finally:
+        kernel.FreeLibrary(C.c_void_p(handle))
+
+    # A broken module must leave no partial package or scheduled callback.
+    namespace = {}
+    exec(sources["bootstrap"], namespace)
+    install = namespace["_xmb_nxe_install"]
+    try:
+        install([("first", "flag = True"), ("broken", "raise ValueError('broken')")])
+    except ValueError as exc:
+        assert str(exc) == "broken"
+    else:
+        raise AssertionError("failed module import was ignored")
+    assert not any(k == "_xmb_nxe" or k.startswith("_xmb_nxe.") for k in sys.modules)
+    print(f"PASS {len(build.MODULES)} modules, rollback and resource layout", flush=True)
+
+
+def verify(framework, out):
     sys.path.insert(0, str(ROOT))
     import build
     build.toolchain()
     build.original()
     dll = out / "NeoxExplorer.dll"
     contents = dll.read_bytes()
-    core = core_path.read_bytes()
-    assert contents.count(core) == 1
-    print("embedded core SHA-256", hashlib.sha256(core).hexdigest(), flush=True)
+    verify_modules(build, dll, contents)
     with tempfile.TemporaryDirectory(prefix="host-", dir=ROOT / "out") as temp:
         game = Path(temp)
         root = game / "XMoonB"
@@ -369,7 +424,6 @@ if __name__ == "__main__":
         import argparse
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("framework", type=Path)
-        parser.add_argument("--core", type=Path, required=True)
         parser.add_argument("--out", type=Path, default=ROOT / "out")
         args = parser.parse_args()
-        verify(args.framework.resolve(), args.core.resolve(), args.out.resolve())
+        verify(args.framework.resolve(), args.out.resolve())

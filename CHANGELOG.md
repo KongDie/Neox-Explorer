@@ -1,5 +1,13 @@
 # NeoX Explorer 更新记录
 
+## [1.3.1](https://github.com/KongDie/Neox-Explorer/releases/tag/v1.3.1)
+
+- 将对象树、检查器、控制台、Watch、MCP 等功能拆为 10 个可单独维护的模块。仓库和源码包均可配合 XMoonB SDK 构建，无需另找配套脚本。详见[模块说明与构建步骤](README.md#源码与构建)。
+- 移除旧版整份脚本资源和 `--core` 参数。每个模块单独加载，报错时可定位到模块和行号。安装仍只需 `XMoonB/plugin/NeoxExplorer.dll`。
+- `game_kernel` 改为可选。未加载时不再为它等待，宿主稍后提供管理器时可在对象树中显示。
+- 保留原版 ImGui 面板、F7 / Insert 快捷键和 MCP 三档授权。升级时关闭实例，备份并替换 DLL 即可，原有端口、令牌和客户端配置可继续使用。
+- 在隔离 DX11 宿主中验证了两种启动方式、场景切换、控制台、Watch、MCP 授权及官方 Python MCP SDK。具体游戏和 DeepSeek 桌面端仍需实机验证。
+
 ## [1.3.0](https://github.com/KongDie/Neox-Explorer/releases/tag/v1.3.0)
 
 ### 从 1.2.0 升级

@@ -34,12 +34,8 @@ class Bridge {
     void bind(HMODULE python) {
         Gil gil;
         void* modules = pPyModDict();
-        void* main = modules ? pPyDictGet(modules,"__main__") : nullptr;
-        void* core = main ? pPyGetAttr(main,"_xmb_nxe_core") : nullptr;
-        if (core) {
-            exchange = pPyGetAttr(core,"nxe_mcp_exchange");
-            pPyDecRef(core);
-        }
+        void* backend = modules ? pPyDictGet(modules,"_xmb_nxe.mcp") : nullptr;
+        if (backend) exchange = pPyGetAttr(backend,"nxe_mcp_exchange");
         if (!exchange) throw std::runtime_error("Missing MCP backend");
         static MethodDef check{"take_console_permit",takePermit,0x0008 /* METH_O */,nullptr};
         void* (*makeFunction)(MethodDef*,void*,void*)=nullptr;

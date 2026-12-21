@@ -72,31 +72,60 @@ def vendor():
         return list(pool.map(compile_one, sources))
 
 
-def build(sdk, core, destination=OUT):
+# Dependencies are installed before the modules that import them.
+MODULES = ("host", "state", "values", "hierarchy", "inspector", "console",
+           "watch", "expressions", "mcp", "dispatch")
+
+
+def module_sources():
+    paths = {"bootstrap": SRC / "bootstrap.py"}
+    paths.update({name: SRC / "_xmb_nxe" / (name + ".py") for name in MODULES})
+    sources = {}
+    for name, path in paths.items():
+        text = path.read_text(encoding="utf-8")
+        compile(text, str(path.relative_to(ROOT)), "exec", dont_inherit=True)
+        if ')NXEPY"' in text:
+            raise ValueError("C++ raw string delimiter in " + str(path))
+        sources[name] = text
+    return sources
+
+
+def write_modules(tmp, sources):
+    with (tmp / "nxe_modules.inc").open("w", encoding="utf-8", newline="\n") as out:
+        out.write('static constexpr char python_bootstrap[] = R"NXEPY('
+                  + sources["bootstrap"] + ')NXEPY";\n')
+        out.write('static constexpr struct { const char *name, *source; } python_modules[] = {\n')
+        for name in MODULES:
+            out.write('    {"' + name + '", R"NXEPY(' + sources[name] + ')NXEPY"},\n')
+        out.write('};\n')
+
+
+def check_modules(contents, sources):
+    for name, text in sources.items():
+        if contents.count(text.encode("utf-8")) != 1:
+            raise RuntimeError("Embedded module mismatch: " + name)
+
+
+def build(sdk, destination=OUT):
     if not (sdk / "xmoonb/mod.hpp").is_file():
         raise SystemExit("Pass --sdk <XMoonB>/sdk")
-    if not core.is_file() or core.name != "neox_explorer_core.py":
-        raise SystemExit("Pass --core <private-directory>/neox_explorer_core.py")
-    if core.is_relative_to(ROOT):
-        raise SystemExit("Keep the standalone Python core outside the public repository")
-    if b'def _mcp_full_console(' not in core.read_bytes():
-        raise SystemExit("MCP requires the matching Python backend (1.3.0)")
+    sources = module_sources()
     toolchain()
     objects = vendor()
     includes = ["-I" + str(d) for d in (sdk, DEPS, IMGUI, MH / "include", SRC / "overlay")]
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination) as stage:
         tmp = Path(stage)
-        subprocess.run(["windres", "-I", core.parent, "-i", SRC / "plugin.rc", "-O", "coff", "-o", "version.o"],
+        write_modules(tmp, sources)
+        subprocess.run(["windres", "-i", SRC / "plugin.rc", "-O", "coff", "-o", "version.o"],
                        cwd=tmp, check=True)
         dll = tmp / "NeoxExplorer.dll"
-        subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", *FLAGS, *includes,
+        subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", *FLAGS, *includes, "-I" + str(tmp),
                         SRC / "plugin.cpp", SRC / "mcp/server.cpp", "version.o", *objects, "-static", "-shared", "-s",
                         # MinGW derives its preferred DLL base from the output name.
                         # Keep the random staging path out of that calculation.
                         "-Wl,--no-insert-timestamp", *LIBS, "-lws2_32", "-lbcrypt", "-lcrypt32", "-o", dll.name], cwd=tmp, check=True)
-        if dll.read_bytes().count(core.read_bytes()) != 1:
-            raise RuntimeError("Embedded core differs from the supplied file")
+        check_modules(dll.read_bytes(), sources)
         archive = tmp / "NeoxExplorer-win-x64.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(dll, "plugin/" + dll.name)
@@ -112,7 +141,6 @@ def build(sdk, core, destination=OUT):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path, default=ROOT.parent / "XMoonB/sdk")
-    parser.add_argument("--core", type=Path, required=True, help="Path to the separately supplied original script")
     parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args()
-    build(args.sdk.resolve(), args.core.resolve(), args.out.resolve())
+    build(args.sdk.resolve(), args.out.resolve())

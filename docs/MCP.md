@@ -1,4 +1,4 @@
-# NeoX Explorer 1.3.0 · MCP 接入
+# NeoX Explorer 1.3.1 · MCP 接入
 
 本机 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 服务集成在 `NeoxExplorer.dll` 中。只在你获准调试的环境中使用，连接前确认客户端可信。
 
@@ -6,7 +6,7 @@
 
 ## 开启与连接
 
-1. 从 [v1.3.0 发布页](https://github.com/KongDie/Neox-Explorer/releases/tag/v1.3.0) 下载插件。关闭实例，把旧 DLL 备份到插件目录外，再替换 `XMoonB/plugin/NeoxExplorer.dll`。无需安装 EXE、Python 或额外的 MCP 运行库。
+1. 从 [v1.3.1 发布页](https://github.com/KongDie/Neox-Explorer/releases/tag/v1.3.1) 下载插件。关闭实例，把旧 DLL 备份到插件目录外，再替换 `XMoonB/plugin/NeoxExplorer.dll`。无需安装 EXE、Python 或额外的 MCP 运行库。
 2. 启动实例，调出 **F7** 面板，等待顶部显示 **Ready**，点 **MCP**。
 3. 填写 **Port**，范围为 1–65535，默认 17891。点 **Start server**，显示 **Listening** 后确认面板上的地址。端口被占用时换一个重试。
 4. 使用 Codex 时点击 **Copy Codex config**，将整段内容放入自己的 `%USERPROFILE%\.codex\config.toml`，替换原有的 `[mcp_servers.neox-explorer]` 段。不要重复添加同名段。保存后重新打开客户端会话。
@@ -15,7 +15,7 @@
 
 ![F7 设置和等待单次批准的命令。截图端口来自测试环境，请使用自己面板上的地址。](preview-mcp.png)
 
-**从 1.2.0 升级**　保留原有地址和令牌即可。重新连接后调用 `nxe_status`。版本应为 `1.3.0`，勾选 **Console access** 前返回 `consoleMode: "disabled"`，勾选后默认返回 `"partially_restricted"`。
+**从 1.2.0 或 1.3.0 升级**　保留原有地址和令牌即可。重新连接后调用 `nxe_status`。版本应为 `1.3.1`，勾选 **Console access** 前返回 `consoleMode: "disabled"`，勾选后默认返回 `"partially_restricted"`。
 
 **从 1.1.0 升级**　原来的 `NeoxExplorerMcp.exe`、`mcp=1` 和 `overlay=0` 不再用于启动。旧 stdio 注册中的 `command` 和 `args` 也须换成新的 HTTP 配置。每次启动实例都需手动启用服务。切换端口时先停服，再改端口、重新启动并更新客户端地址。
 
@@ -91,7 +91,7 @@ print(nx_total)
 
 ## 排错
 
-- **没有 Ready**。检查 `XMoonB/LogOutput.log` 中是否出现 `neoxexplorer 1.3.0 active` 和数据源就绪消息。此版本需要 DX11 界面及宿主 Python 定时器。`Python=off` 时无法开启服务。
+- **没有 Ready**。检查 `XMoonB/LogOutput.log` 中是否出现 `neoxexplorer 1.3.1 active` 和数据源就绪消息。此版本需要 DX11 界面及宿主 Python 定时器。`Python=off` 时无法开启服务。
 - **401 或 403**。核对令牌和完整地址。使用 `127.0.0.1`。服务拒绝其他 Host 和跨来源请求。浏览器直接访问地址不能验证 MCP。
 - **405 或 404**。本服务通过 POST 返回 JSON，GET 不提供 SSE 事件流。会话 30 分钟空闲或重启服务后会失效，重新连接客户端。
 - **表达式失败**。Limited 模式需要 Python 的 `ast` 模块。可先试 `6*7`。完整 Python 模式还需要宿主提供授权回调所需的 CPython API 和可用的 `sys.settrace`。如果已有追踪器占用，2 秒保护会拒绝执行。

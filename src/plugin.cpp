@@ -113,32 +113,23 @@ static bool bind_python(HMODULE h) {
            bind_api(h, pPyErrClr, "PyErr_Clear");
 }
 
-static std::string embedded_core() {
-    auto res = FindResourceW(self(), MAKEINTRESOURCEW(101), MAKEINTRESOURCEW(10));
-    auto blob = res ? LoadResource(self(), res) : nullptr;
-    auto data = blob ? static_cast<const char*>(LockResource(blob)) : nullptr;
-    if (!data) throw std::runtime_error("missing embedded neox_explorer_core.py");
-    std::string source(data, SizeofResource(self(), res));
-    if (source.compare(0, 3, "\xef\xbb\xbf") == 0) source.erase(0, 3);
-    // The timer belongs to Python. Reuse its module, and keep the original
-    // script's globals separate from the host's __main__.
-    return "try:\n"
-           "    if '_xmb_nxe_core' not in globals():\n"
-           "        _xmb_nxe_tmp = __import__('types').ModuleType('neox_explorer_core')\n"
-           "        exec(compile(" + json(source).dump() +
-           ", 'neox_explorer_core.py', 'exec'), vars(_xmb_nxe_tmp))\n"
-           "        _xmb_nxe_core = _xmb_nxe_tmp\n"
-           "        del _xmb_nxe_tmp\n"
-           "    _xmb_nxe_error = ''\n"
-           "except Exception:\n"
-           "    _xmb_nxe_error = __import__('traceback').format_exc()\n";
-}
+// The generated table holds independent UTF-8 modules in dependency order.
+// Pass only string pairs to the installer. It compiles each module in its
+// own namespace, with a separate filename for tracebacks.
+#include "nxe_modules.inc"
 
-// Invoked on an XMoonB update. The original _pump still runs on the
-// engine's timer. Present and MCP never consume one another's replies.
-static std::string start_core(void* modules) {
-    auto code = embedded_core();
-    if (pPyRun(code.c_str()) != 0) return "could not start embedded Python core";
+static std::string start_modules(void* modules) {
+    json sources = json::array();
+    for (const auto& item : python_modules)
+        sources.push_back(json::array({item.name, item.source}));
+    std::string code = python_bootstrap;
+    code += "\ntry:\n    _xmb_nxe_install(" + sources.dump() + ")\n"
+            "    _xmb_nxe_error = ''\n"
+            "except Exception:\n"
+            "    _xmb_nxe_error = __import__('traceback').format_exc()\n"
+            "finally:\n"
+            "    del _xmb_nxe_install\n";
+    if (pPyRun(code.c_str()) != 0) return "could not start Explorer Python modules";
     auto main = pPyDictGet(modules, "__main__");
     if (!main) return "Python __main__ unavailable";
     auto err = pPyGetAttr(main, "_xmb_nxe_error");
@@ -147,11 +138,10 @@ static std::string start_core(void* modules) {
     std::string message = detail ? detail : "invalid Python bootstrap status";
     pPyDecRef(err);
     if (!message.empty()) return message;
-    auto core = pPyGetAttr(main, "_xmb_nxe_core");
-    if (!core) return "missing embedded core";
-    g_fn_submit = pPyGetAttr(core, "nxe_submit");
-    g_fn_poll = pPyGetAttr(core, "nxe_poll");
-    pPyDecRef(core);
+    auto dispatch = pPyDictGet(modules, "_xmb_nxe.dispatch");
+    if (!dispatch) return "missing Explorer dispatch module";
+    g_fn_submit = pPyGetAttr(dispatch, "nxe_submit");
+    g_fn_poll = pPyGetAttr(dispatch, "nxe_poll");
     if (!g_fn_submit || !g_fn_poll) return "missing nxe_submit / nxe_poll";
     g_py_ready = true;
     return {};
@@ -174,7 +164,7 @@ public:
     void onLoad(xmoonb::Context& ctx) override {
         ctx.listen("neox.ready");
         mcp.configure(ctx);
-        ctx.log("NeoX Explorer 1.3.0 | F7 > MCP | local HTTP");
+        ctx.log("NeoX Explorer 1.3.1 | F7 > MCP | local HTTP");
     }
 
     void onEvent(xmoonb::Context& ctx, const std::string& sender,
@@ -230,8 +220,7 @@ public:
             void* mods = pPyModDict();
             if (!mods) return;
             if (!start) start = now;
-            if (now - start < 60000 && (!pPyDictGet(mods, "game_kernel") ||
-                !pPyDictGet(mods, "common_tools.timer") || !pPyDictGet(mods, "cc"))) {
+            if (now - start < 60000 && (!pPyDictGet(mods, "common_tools.timer") || !pPyDictGet(mods, "cc"))) {
                 modules_ready = 0;
                 return;
             }
@@ -240,11 +229,11 @@ public:
             if (!modules_ready) modules_ready = now;
             if (now - modules_ready < 2000) return;
             waiting = false;
-            error = start_core(mods);
+            error = start_modules(mods);
         }
         if (!error.empty()) return report(ctx, error);
         if (installed) submit_py("roots", json::object());
-        ctx.log("Embedded neox_explorer_core.py ready | nxe_submit / nxe_poll");
+        ctx.log("Explorer Python modules ready | nxe_submit / nxe_poll");
     }
 
     void onUnload(xmoonb::Context& ctx) override {
@@ -268,4 +257,4 @@ public:
         ctx.log("Explorer stopped");
     }
 };
-XMOONB_MOD(Explorer, "neoxexplorer", "NeoX Explorer", "1.3.0", "")
+XMOONB_MOD(Explorer, "neoxexplorer", "NeoX Explorer", "1.3.1", "")

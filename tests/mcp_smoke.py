@@ -46,7 +46,7 @@ def test_token(root, port):
         C.windll.kernel32.LocalFree(C.c_void_p(dst.data))
 
 
-def exercise(root, engine, core, pump, data, logs, mode):
+def exercise(root, engine, pkg, pump, data, logs, mode):
     def frames():
         for _ in range(3):
             assert engine.frame(data) > 10000
@@ -88,7 +88,7 @@ def exercise(root, engine, core, pump, data, logs, mode):
     assert f"http://127.0.0.1:{port}/mcp" in logs()
     token = test_token(root, port)
     capture("mcp-panel")
-    original = core._console_env["sel"]
+    original = pkg.state.env["sel"]
     scene = sys.modules["cc"].Director.getInstance().getRunningScene()
     widget = scene.kids[0]
     calls = []
@@ -185,7 +185,7 @@ def exercise(root, engine, core, pump, data, logs, mode):
         request("x"*33000, 413)
         init = rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                                   "clientInfo": {"name": "test", "version": "1"}})
-        assert init["result"]["serverInfo"]["version"] == "1.3.0"
+        assert init["result"]["serverInfo"]["version"] == "1.3.1"
         assert session and "error" in rpc("tools/list")
         rpc("notifications/initialized", notify=True)
         assert rpc("ping")["result"] == {}
@@ -207,7 +207,7 @@ def exercise(root, engine, core, pump, data, logs, mode):
         assert tool("status")["console"] and tool("status")["consoleMode"] == "partially_restricted"
         for extra in ({"permit": 1}, {"consoleMode": "unrestricted"}, {"approve": True}):
             tool("console_eval", code="nx_not_allowed=1", error=True, **extra)
-        assert "nx_not_allowed" not in core._console_env
+        assert "nx_not_allowed" not in pkg.state.env
         click(812, 67)
         engine.key(0x76)
         assert engine.frame(None) == 0
@@ -238,12 +238,12 @@ def exercise(root, engine, core, pump, data, logs, mode):
         assert tool("console_eval", code="type(sel).__name__", ref=obj["ref"])["output"] == "=> 'Scene'"
         if mode == "worker":
             assert "Button" in tool("console_eval", code="sel.name")["output"]
-        core._console_env["nx_demo"] = {"values": [4, 5, 6]}
+        pkg.state.env["nx_demo"] = {"values": [4, 5, 6]}
         assert "3" in tool("console_eval", code="len(nx_demo['values'])")["output"]
         for cmd in ("sel.dangerous", "sel.__dict__", "1/0", "1**1000", "import os", "sel.get_models()", "sel.api_token"):
             tool("console_eval", ref=obj["ref"], code=cmd, error=True)
         assert tool("console_history", limit=1)["items"][0]["error"]
-        assert core._console_env["sel"] is original
+        assert pkg.state.env["sel"] is original
         active = Scene()
         tool("inspect", ref=obj["ref"], error=True)
         scene.kids.clear()
@@ -262,15 +262,15 @@ def exercise(root, engine, core, pump, data, logs, mode):
         frames()
         click(781, 16)
         capture("mcp-draft")
-        assert "nx_manual" not in core._console_env
+        assert "nx_manual" not in pkg.state.env
         click(485, 436)  # open a new tab without running it
         click(812, 67)
         click(598, 488)
         capture("mcp-script")
-        assert "nx_manual" not in core._console_env
+        assert "nx_manual" not in pkg.state.env
         click(396, 516)  # manual execution in the regular F7 editor
-        poll(lambda: core._console_env.get("nx_manual") == 42, pump, seconds=2)
-        poll(lambda: not core._out_list, pump)
+        poll(lambda: pkg.state.env.get("nx_manual") == 42, pump, seconds=2)
+        poll(lambda: not pkg.dispatch._out_list, pump)
         frames()
         assert tool("console_history", limit=1)["items"][0]["error"]
         click(781, 16)
@@ -297,16 +297,16 @@ def exercise(root, engine, core, pump, data, logs, mode):
             job = submit_console("nx_expired = True", timeout=55)
             poll(job[1].done, pump, seconds=52)
             assert "approval timed out" in collect_console(job, error=True)["error"]
-            assert "nx_expired" not in core._console_env
+            assert "nx_expired" not in pkg.state.env
             print("PASS 45-second review deadline without execution", flush=True)
         valid_ref = tool("children", ref=ui["ref"])["items"][0]["ref"]
         job = submit_console("nx_runs = globals().get('nx_runs', 0) + 1\rprint(sel.getName(), nx_runs)", ref=valid_ref)
         assert tool("roots")["roots"]
         capture("mcp-approval")
-        assert "nx_runs" not in core._console_env
+        assert "nx_runs" not in pkg.state.env
         click(596, 462)
         assert collect_console(job)["stdout"] == "Button 1\n"
-        assert core._console_env["sel"] is original
+        assert pkg.state.env["sel"] is original
         assert tool("console_history")["items"][0]["output"] == "Button 1\n"
         assert "\nprint" in tool("console_history")["items"][0]["source"]
         job = submit_console("nx_runs += 10")
@@ -317,7 +317,7 @@ def exercise(root, engine, core, pump, data, logs, mode):
         assert tool("roots")["roots"]
         click(630, 229)
         assert "changed" in collect_console(job, error=True)["error"]
-        assert core._console_env["nx_runs"] == 1 and not tool("console_history")["items"]
+        assert pkg.state.env["nx_runs"] == 1 and not tool("console_history")["items"]
         print("PASS per-command approval, rejection, cancellation, concurrent reads, mode change and ref restore", flush=True)
 
         click(774, 229)
@@ -329,7 +329,7 @@ def exercise(root, engine, core, pump, data, logs, mode):
         assert tool("console_eval", code="nx_runs += 1\nprint(nx_runs)")["stdout"] == "2\n"
         assert tool("console_eval", code="sel.getName()", ref=valid_ref)["output"] == "=> 'Button'"
         assert "ZeroDivisionError" in tool("console_eval", code="1/0", ref=valid_ref, error=True)["error"]
-        assert core._console_env["sel"] is original
+        assert pkg.state.env["sel"] is original
         assert tool("console_eval", code="nx_runs" + " " * 700)["output"] == "=> 2"
         assert "truncated" in tool("console_eval", code="print('x' * 5000)")["stdout"]
         tool("console_eval", code="a" * 8193, error=True)
@@ -337,13 +337,13 @@ def exercise(root, engine, core, pump, data, logs, mode):
         assert not tool("console_draft", code="nx_runs += 10")["executed"]
         # Hold the timer until access has been revoked and restored.
         job = submit_console("nx_runs += 10")
-        poll(lambda: core._mcp_task is not None)
+        poll(lambda: pkg.mcp._task is not None)
         click(440, 201)
         click(440, 201)
         assert "changed" in collect_console(job, error=True)["error"]
         assert tool("status")["consoleMode"] == "partially_restricted"
         tool("console_eval", code="nx_runs += 10", error=True)
-        assert core._console_env["nx_runs"] == 2
+        assert pkg.state.env["nx_runs"] == 2
         print("PASS unrestricted scripts, exceptions, draft-only, revocation and default reset", flush=True)
         request(None, 204, "DELETE")
         request("{}", 404)
@@ -371,7 +371,7 @@ def exercise(root, engine, core, pump, data, logs, mode):
         click(613, 101)
         poll(lambda: "MCP off" in logs())
         poll(job[1].done, pump)
-        assert core._console_env["nx_runs"] == 2
+        assert pkg.state.env["nx_runs"] == 2
     with socket.socket() as probe:
         probe.settimeout(.25)
         assert probe.connect_ex(("127.0.0.1", port)) != 0
@@ -382,7 +382,7 @@ def exercise(root, engine, core, pump, data, logs, mode):
         reconnect()
         assert tool("status")["consoleMode"] == "disabled"
         tool("console_eval", code="nx_runs += 10", error=True)
-        assert core._console_env["nx_runs"] == 2
+        assert pkg.state.env["nx_runs"] == 2
     click(613, 101)
     poll(lambda: logs().count("MCP off") == 2, pump)
     frames()
@@ -415,7 +415,7 @@ if __name__ == "__main__":
             async with streamable_http_client(url, http_client=http) as (read, write, sid):
                 async with ClientSession(read, write) as session:
                     info = await session.initialize()
-                    assert sid() and info.serverInfo.version == "1.3.0"
+                    assert sid() and info.serverInfo.version == "1.3.1"
                     assert len((await session.list_tools()).tools) == 9
                     status = await session.call_tool("nxe_status", {})
                     assert status.structuredContent["consoleMode"] == "partially_restricted"

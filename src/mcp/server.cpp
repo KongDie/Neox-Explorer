@@ -16,7 +16,7 @@
 namespace explorer_mcp {
 using Json = nlohmann::json;
 using std::string;
-constexpr char version[] = "1.3.0";
+constexpr char version[] = "1.3.1";
 constexpr size_t headerLimit=8192, bodyLimit=32768;
 static string hex(const BYTE* bytes,size_t count) {
     static const char digits[]="0123456789abcdef";

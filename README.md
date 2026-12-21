@@ -1,8 +1,10 @@
-# NeoX Explorer 1.3.0
+# NeoX Explorer 1.3.1
 
 **游戏内 ImGui 调试器 · 本机 MCP · Windows x64**
 
-[下载 Windows x64 安装包](https://github.com/KongDie/Neox-Explorer/releases/download/v1.3.0/NeoxExplorer-win-x64.zip) · [单独下载 DLL](https://github.com/KongDie/Neox-Explorer/releases/download/v1.3.0/NeoxExplorer.dll) · [更新记录](CHANGELOG.md) · [DeepSeek 桌面端教程](docs/DeepSeek.md) · [Codex 和 MCP](docs/MCP.md)
+[下载 Windows x64 安装包](https://github.com/KongDie/Neox-Explorer/releases/download/v1.3.1/NeoxExplorer-win-x64.zip) · [单独下载 DLL](https://github.com/KongDie/Neox-Explorer/releases/download/v1.3.1/NeoxExplorer.dll) · [更新记录](CHANGELOG.md) · [DeepSeek 桌面端教程](docs/DeepSeek.md) · [Codex 和 MCP](docs/MCP.md)
+
+**1.3.1 的变化**　[源码包](https://github.com/KongDie/Neox-Explorer/releases/download/v1.3.1/NeoxExplorer-source.zip) 已包含全部调试模块，准备好 XMoonB SDK 和工具链即可[自行构建](#源码与构建)。安装仍只需一个插件 DLL。宿主没有提供 `game_kernel` 时，其他数据源仍能启动。
 
 适用于 XMoonB 3.0 Preview 1。在 **F7 → MCP** 填写端口、启动本机服务，AI 即可浏览对象、对比字段变化。服务和控制台授权每次启动都默认关闭。勾选 **Console access** 后选择执行权限，三档只影响通过 MCP 发出的控制台命令。
 
@@ -23,7 +25,7 @@ NeoX Explorer 保留原版 ImGui 面板。用 **F7** 或 **Insert** 切换显示
 ## 安装与升级
 
 1. 关闭宿主，把旧的 `NeoxExplorer.dll` 备份到插件目录外。已有 [XMoonB 3.0 Preview 1](https://github.com/KongDie/XMoonB/releases/tag/v3.0.0-preview.1) 的用户保留原有框架和配置。
-2. 从 [v1.3.0 发布页](https://github.com/KongDie/Neox-Explorer/releases/tag/v1.3.0) 下载文件，用 [SHA256SUMS.txt](https://github.com/KongDie/Neox-Explorer/releases/download/v1.3.0/SHA256SUMS.txt) 核对校验值。可单独替换 `XMoonB/plugin/NeoxExplorer.dll`，或把 `NeoxExplorer-win-x64.zip` 解压到 `XMoonB` 文件夹。回退时关闭实例并恢复备份。
+2. 从 [v1.3.1 发布页](https://github.com/KongDie/Neox-Explorer/releases/tag/v1.3.1) 下载文件，用 [SHA256SUMS.txt](https://github.com/KongDie/Neox-Explorer/releases/download/v1.3.1/SHA256SUMS.txt) 核对校验值。可单独替换 `XMoonB/plugin/NeoxExplorer.dll`，或把 `NeoxExplorer-win-x64.zip` 解压到 `XMoonB` 文件夹。回退时关闭实例并恢复备份。
 3. 启动后等待第一帧 DX11 画面。按 **F7 / Insert** 切换显示。数据源就绪后顶部状态由 `Waiting` 变为 `Ready`。
 4. 如需 AI 连接，点 **MCP → Start server**，参考 [MCP 接入指南](docs/MCP.md)。旧版 stdio 客户端配置需改用 Streamable HTTP。旧配置中的 `mcp=1` 和 `overlay=0` 不再生效。
 
@@ -36,12 +38,12 @@ NeoX Explorer 保留原版 ImGui 面板。用 **F7** 或 **Insert** 切换显示
    │  ├─ docs/DeepSeek.md            DeepSeek 桌面端配置
    │  └─ docs/MCP.md                 工具、授权与 Codex 设置
    └─ plugin/
-      └─ NeoxExplorer.dll            唯一游戏内插件，含 Python 核心
+      └─ NeoxExplorer.dll            唯一游戏内插件
 ```
 
-**从 1.2.0 升级**　端口、令牌和九个 MCP 工具沿用原配置。启动实例后在 F7 手动开启服务。若客户端仍显示旧版工具说明，请重新连接并调用 `nxe_status`，确认版本为 `1.3.0`。面板和内置错误提示统一使用英文，游戏对象名和脚本输出保留原文。
+**从 1.2.0 或 1.3.0 升级**　端口、令牌和九个 MCP 工具沿用原配置。启动实例后在 F7 手动开启服务。若客户端仍显示旧版工具说明，请重新连接并调用 `nxe_status`，确认版本为 `1.3.1`。面板和内置错误提示统一使用英文，游戏对象名和脚本输出保留原文。
 
-**从旧版整合包升级**　保留原始脚本备份。由框架提供唯一的 `version.dll`，插件直接读取 DLL 内嵌的 `neox_explorer_core.py`。无需在游戏目录另放脚本。旧整合包中的六个 `tools.*.xmb.dll` 属于旧桌面工具，若仍在插件目录可移至备份目录。请保留其他模组。
+**从旧版整合包升级**　保留原始脚本备份。框架提供唯一的 `version.dll`。插件不会从游戏目录读取旧脚本，安装包也不含散装脚本。旧整合包中的六个 `tools.*.xmb.dll` 属于旧桌面工具，若仍在插件目录可移至备份目录。请保留其他模组。
 
 ## 连接 DeepSeek 桌面端
 
@@ -64,7 +66,8 @@ NeoX Explorer 保留原版 ImGui 面板。用 **F7** 或 **Insert** 切换显示
 ## 兼容范围
 
 - Windows x64、XMoonB ABI 2、Direct3D 11。启动服务需要 F7 面板，启动后可隐藏面板。
-- 数据源需要宿主提供兼容的 Python 3 C API，以及 `cc`、`world`、`math3d`、`game_kernel`、`common_tools.timer`。宿主须能调用 `addRepeatTimer`。安装插件不需要另装桌面 Python、Qt 或 Visual Studio。
+- 数据源需要宿主提供兼容的 Python 3 C API，以及 `cc`、`world`、`math3d` 和 `common_tools.timer.addRepeatTimer`。安装插件不需要另装桌面 Python、Qt 或 Visual Studio。
+- `game_kernel` 可选。宿主未加载该模块时，控制台变量 `GK` 初始为 `None`，对象树不会列出依赖它的管理器和 Current World。宿主稍后加载模块时，下一次同步会重新读取可用入口。
 - 插件沿用框架选中的引擎和 `loader.ini` 中的 `PythonModule`。当 `Python=off` 时只有面板可用。退出时停止绘制，原版 Python 定时器和渲染回调所需代码可能保留到进程退出。更新插件请重启宿主。
 - 已在隔离环境测试 Python 主线程和原生工作线程两种启动方式。不同游戏的引擎模块、窗口消息和图形后端存在差异，尚未验证具体游戏版本。
 
@@ -74,12 +77,12 @@ NeoX Explorer 保留原版 ImGui 面板。用 **F7** 或 **Insert** 切换显示
 
 | 日志片段 | 含义 |
 | --- | --- |
-| `neoxexplorer 1.3.0 active` | 框架已载入插件。若没有这行，检查 DLL 路径、重复插件和禁用列表。 |
+| `neoxexplorer 1.3.1 active` | 框架已载入插件。若没有这行，检查 DLL 路径、重复插件和禁用列表。 |
 | `MCP ready` | HTTP 服务已监听日志所示的本机地址。 |
 | `MCP off` | 已关闭监听，旧会话失效。 |
 | `Waiting for DX11 Present` | 等待 DX11 画面。一直停在这里时，先核对宿主渲染后端。 |
 | `ImGui visible` 或 `ImGui hidden` | 已在 DX11 画面显示或隐藏面板。试按 Insert 可检查 F7 是否被占用。 |
-| `Embedded neox_explorer_core.py ready` | 已接通原版提交与轮询接口。若出现导入错误，检查日志中的缺失模块。 |
+| `Explorer Python modules ready` | 已加载调试模块并注册引擎定时器。若出现导入错误，检查日志中的缺失模块。 |
 
 `Python not pumping callbacks, using native worker` 表示框架切换了启动线程。此时仍可以通过原版引擎定时器处理对象树和控制台请求。
 
@@ -87,23 +90,40 @@ NeoX Explorer 保留原版 ImGui 面板。用 **F7** 或 **Insert** 切换显示
 
 原版界面和数据接口位于 `src/overlay/`，`tests/original.sha256` 用于回归核对。`src/plugin.cpp` 通过 XMoonB 接收引擎就绪事件、管理资源和日志。框架和插件分别发布。
 
-**构建所需的外部文件**　公开仓库和源码 ZIP 不含 `neox_explorer_core.py`。Python 核心只随预编译 DLL 分发，DLL 资源不提供保密保护。自行构建或运行集成测试需要单独持有支持三档 MCP 控制台授权的 1.3.0 配套脚本，请将其保存在仓库外。
+### 调试模块和宿主接口
 
-将两个仓库并排放置，使用 Windows x64、Python 3.10+ 和 w64devkit。把工具链的 `bin` 加入 PATH 后，在插件仓库运行以下命令，将 `--core` 换成自己的原始脚本路径。
+[调试源码](https://github.com/KongDie/Neox-Explorer/tree/v1.3.1/src/_xmb_nxe) 按功能维护。构建时，`build.py` 校验每个文件，将各模块的 UTF-8 源码分别编入 DLL。`src/bootstrap.py` 在宿主现有解释器中为每个模块创建独立命名空间。所有处理器就绪后才注册定时器。模块源码可从 DLL 中读取，请勿在其中存放密钥。
+
+| `src/_xmb_nxe/` 下的文件 | 职责 |
+| --- | --- |
+| `host.py` | 对接宿主场景、向量、定时器和可选管理器 |
+| `state.py`、`values.py` | 对象标识、控制台上下文、分页和静态预览 |
+| `hierarchy.py`、`inspector.py` | 根节点发现、展开页同步、对象搜索、属性检查与编辑 |
+| `console.py`、`watch.py` | 控制台执行、结果快照和 Watch 路径读取 |
+| `expressions.py`、`mcp.py` | 受限表达式、MCP 对象引用和命令调度，授权由 `src/mcp/` 处理 |
+| `dispatch.py` | 注册定时器，处理面板请求并轮询 MCP 队列 |
+
+宿主适配层只读取已加载的 `game_kernel`，尝试通过 `g_ui_mgr`、`g_world_mgr` 和 `get_current_world()` 找到对象入口。这些接口取决于具体宿主。原面板的 **Check GK.g_avatar** 示例只会填入控制台，需要手动执行，并依赖宿主提供对应字段。调试模块没有包含具体游戏的玩法、账号、协议或资源实现。
+
+### 本地构建
+
+将本仓库和 [XMoonB](https://github.com/KongDie/XMoonB/tree/v3.0.0-preview.1) 并排放置，使用 Windows x64、Python 3.10+ 和 w64devkit。把工具链的 `bin` 加入 PATH 后，在插件仓库运行以下命令。旧版的 `--core` 参数已移除。
 
 ```powershell
-python -B build.py --sdk ..\XMoonB\sdk --core ..\private\neox_explorer_core.py
+python -B build.py --sdk ..\XMoonB\sdk
 ```
 
-输出位于 `out/NeoxExplorer.dll` 和 `out/NeoxExplorer-win-x64.zip`。插件内嵌配套 Python 核心，ImGui、MinHook 和 C++ 运行库一起编入插件。MCP 服务端和界面实现在 `src/mcp/`。
+输出位于 `out/NeoxExplorer.dll` 和 `out/NeoxExplorer-win-x64.zip`。安装包包含一个插件 DLL、文档和许可文件。
+
+### 集成测试
 
 运行集成测试需要可创建 DX11 设备的 Windows 环境。先在 XMoonB 仓库运行 `build.cmd neox` 生成框架包，再回到插件仓库运行以下命令。
 
 ```powershell
-python -B tests/verify.py ..\XMoonB --core ..\private\neox_explorer_core.py
+python -B tests/verify.py ..\XMoonB
 ```
 
-测试仅在临时目录加载两个安装包。测试程序核对四个未改动的原版文件，逐字节比较配套脚本和 DLL 中的资源。隔离的 DX11 窗口用于检查按键切换、缩放、停止绘制和控制台。模拟场景用于验证对象增删、改名、场景替换及选中 Active Scene 时跳过耗时属性。
+测试仅在临时目录加载两个安装包。测试程序核对四个未改动的原版文件和每个模块的内容，确认 DLL 未携带旧版脚本资源，并覆盖模块加载失败回滚、可选管理器缺失和延迟加载。隔离的 DX11 窗口用于检查按键切换、缩放、停止绘制和控制台。模拟场景用于验证对象增删、改名、场景替换及选中 Active Scene 时跳过耗时属性。
 
 MCP 测试在 F7 填入临时端口，检查端口占用、认证、会话、九个工具、三档授权、手动分享和停服。设置环境变量 `NXE_TEST_REVIEW_TIMEOUT=1` 可附加 45 秒审核超时测试。可选的客户端测试从独立的 `out/mcp-client-test` 目录加载 Python MCP SDK，运行插件不需要此依赖。
 
