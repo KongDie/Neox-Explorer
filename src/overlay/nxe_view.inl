@@ -41,9 +41,7 @@ static void poll_py_results() {
     for (const auto& line : batch) view.log.append(line.first,line.second);
     if (!view.send) view.send = send_existing_request;
     if (initial_roots.exchange(false)) view.reload();
-    if (view.pending.empty()) return;
-    view.batch(read_existing_results());
-    view.expire();
+    read_existing_results();
 }
 
 namespace nxe_ui {
@@ -197,6 +195,7 @@ static void apply_ue_style() {
     c[ImGuiCol_TabSelectedOverline] = c[ImGuiCol_TabDimmedSelectedOverline] = rgb(teal);
 }
 
+#include "../mcp/panel.inl"
 static void draw_navbar() {
     using namespace nxe_ui;
     ImVec2 display = ImGui::GetIO().DisplaySize;
@@ -210,19 +209,22 @@ static void draw_navbar() {
     if (ImGui::Begin("##NXENav",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|
                 ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("NXE");
-        ImGui::SameLine(); ImGui::TextDisabled("1.0");
+        ImGui::SameLine(); ImGui::TextDisabled("1.2");
         auto toggle = [](const char* label, bool& open) {
             ImGui::SameLine(); if (button(label,open)) open = !open;
         };
         toggle("Object Explorer",g_show_explorer); toggle("Inspector",g_show_inspector);
-        toggle("Python Console",g_show_console); toggle("Watch",view.console.watch.visible); toggle("Log",g_show_log); ImGui::SameLine();
+        toggle("Python Console",g_show_console); toggle("Watch",view.console.watch.visible); toggle("Log",g_show_log);
+        mcpPanel();
+        ImGui::SameLine();
         if (button("Reset Layout")) {
             g_reset_layout = true;
             g_show_explorer = g_show_inspector = g_show_console = g_show_log = true;
         }
         ImGui::SameLine();
         ImGui::TextColored(rgb(!g_py_ready ? 0xffcc58 : teal), "%s",
-            !g_py_ready ? "Waiting" : ImGui::GetTime()<copiedUntil ? "Copied" : view.pending.empty() ? "Ready" : "Sync...");
+            !g_py_ready ? "Waiting" : ImGui::GetTime()<copiedUntil ? "Copied" :
+            view.pending.size() == (view.syncId ? 1u : 0u) ? "Ready" : "Sync...");
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button,rgb(0x914343));
         if (button("F7 / Ins")) g_show_ui = false;
@@ -293,6 +295,7 @@ static void treeRow(nxe::Row& r) {
     if (r.cycle) size = "ref";
     else if (b!=view.branches.end() && b->second.pending) size = "...";
     else if (b!=view.branches.end() && !b->second.error.empty()) size = "!";
+    else if (!r.open && n.count >= 0 && b!=view.branches.end()) size = to_string(n.count);
     else if (b!=view.branches.end() && b->second.loaded) size = to_string(b->second.page.total);
     else if (n.count > 0 || n.collection) size = to_string(n.count);
     pos.y += (h-ImGui::GetFontSize())*.5f;
@@ -339,7 +342,11 @@ static void treePanel() {
         view.opened.clear(); view.dirty = true; g_tree_filter[0]=0;
     }
     ImGui::SameLine();
+    ImGui::Checkbox("Live",&view.live);
+    tip("Update roots and open branches every 0.5 s (up to two branches per tick).");
+    ImGui::SameLine();
     ImGui::TextDisabled("%zu rows",hierarchy.rows.size());
+    if (g_py_ready) hierarchy.sync(view,ImGui::GetTime());
 }
 static void searchPanel() {
     const char* scopes[] = {"UI Nodes","3D Models","sys.modules"};
@@ -434,16 +441,23 @@ static void drawMembers(const json& d,bool methods) {
         if (!target.empty() && !methods) {
             if (button("Inspect",false,-1)) select({target,name+" ("+type+")",view.selected.path+" / "+name,""});
         } else if (methods || a.value("editable",false)) {
+            // Only keep explicit edits. Untouched inputs follow the live value.
             auto& buffers = methods ? g_method_args_bufs : g_attr_edit_bufs;
-            auto& buf = buffers.emplace(name, methods?string():val).first->second;
+            auto it = buffers.find(name);
+            const auto& buf = it != buffers.end() ? it->second : val;
             char tmp[1024]{};
-            std::strncpy(tmp,buf.c_str(),sizeof(tmp)-1);
+            if (!methods || it != buffers.end()) std::strncpy(tmp,buf.c_str(),sizeof(tmp)-1);
             ImGui::SetNextItemWidth(-48);
-            if (ImGui::InputTextWithHint("##input",methods?"args":"value",tmp,sizeof(tmp))) buf=tmp;
+            if (ImGui::InputTextWithHint("##input",methods?"args":"value",tmp,sizeof(tmp))) {
+                if (!methods && val == tmp) buffers.erase(name);
+                else buffers[name]=tmp;
+            }
             ImGui::SameLine();
             if (button(methods?"Call":"Set",false,-1)) {
+                auto edit = buffers.find(name);
+                string input = edit != buffers.end() ? edit->second : methods ? string() : val;
                 submit_py("set",{{"oid",nxe::field(d,"oid")},{"op",methods?"invoke":"setattr"},
-                    {"attr",name},{methods?"args":"val",buf}});
+                    {"attr",name},{methods?"args":"val",input}});
             }
         } else if (button("Copy",false,-1)) copy(val);
         ImGui::PopID();
@@ -460,8 +474,6 @@ static void inspectorBody() {
         g_attr_filter[0]=0; inspector_tab=0; view.resetInspector=false;
         ImGui::SetScrollY(0);
     }
-    static unsigned seenRevision=0;
-    if (seenRevision != view.revision) { sync_quick_buffers(view.details); seenRevision=view.revision; }
     int move=0;
     ImGui::BeginDisabled(view.back.empty()); if (button("<")) move=-1;
     ImGui::EndDisabled(); tip("Back"); ImGui::SameLine();
@@ -485,6 +497,8 @@ static void inspectorBody() {
     if (!view.inspectError.empty()) { ImGui::TextWrapped("%s",view.inspectError.c_str()); return; }
     const auto& d = view.details;
     if (!d.is_object() || nxe::field(d,"oid") != view.selected.oid) return;
+    static unsigned seenRevision=0;
+    if (seenRevision != view.revision) { sync_quick_buffers(d); seenRevision=view.revision; }
     ImGui::PushID(view.selected.oid.c_str());
     string title = view.selected.label.empty() ? nxe::field(d,"name") : view.selected.label;
     ImGui::TextColored(rgb(teal),"%s",title.c_str()); tip(view.selected.path.c_str());

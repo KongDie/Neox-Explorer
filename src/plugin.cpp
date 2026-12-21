@@ -58,6 +58,15 @@ static void* g_fn_submit = nullptr;
 static void* g_fn_poll = nullptr;
 static std::atomic<bool> g_py_ready{false};
 
+struct Gil {
+    int state = pPyEnsure();
+    ~Gil() {
+        if (pPyErrOcc()) pPyErrClr();
+        pPyRelease(state);
+    }
+};
+
+#include "mcp/bridge.hpp"
 #include "overlay/nxe_view.inl"
 #include "overlay/dx11.inl"
 
@@ -103,14 +112,6 @@ static bool bind_python(HMODULE h) {
            bind_api(h, pPyErrClr, "PyErr_Clear");
 }
 
-struct Gil {
-    int state = pPyEnsure();
-    ~Gil() {
-        if (pPyErrOcc()) pPyErrClr();
-        pPyRelease(state);
-    }
-};
-
 static std::string embedded_core() {
     auto res = FindResourceW(self(), MAKEINTRESOURCEW(101), MAKEINTRESOURCEW(10));
     auto blob = res ? LoadResource(self(), res) : nullptr;
@@ -133,7 +134,7 @@ static std::string embedded_core() {
 }
 
 // Invoked on an XMoonB update. The original _pump still runs on the
-// engine's timer. Only its submit and poll functions cross into rendering.
+// engine's timer. Present and MCP never consume one another's replies.
 static std::string start_core(void* modules) {
     auto code = embedded_core();
     if (pPyRun(code.c_str()) != 0) return "could not start embedded Python core";
@@ -152,12 +153,12 @@ static std::string start_core(void* modules) {
     pPyDecRef(core);
     if (!g_fn_submit || !g_fn_poll) return "missing nxe_submit / nxe_poll";
     g_py_ready = true;
-    submit_py("roots", json::object());
     return {};
 }
 
 class Explorer final : public xmoonb::Mod {
-    bool installed = false, waiting = false, bound = false;
+    bool started = false, installed = false, waiting = false, bound = false;
+    explorer_mcp::Bridge mcp;
     int displayed = -1;
     ULONGLONG next = 0, start = 0, modules_ready = 0;
     std::wstring module;
@@ -171,38 +172,48 @@ class Explorer final : public xmoonb::Mod {
 public:
     void onLoad(xmoonb::Context& ctx) override {
         ctx.listen("neox.ready");
-        ctx.log("NeoX Explorer 1.0.0 | original ImGui / DX11");
+        mcp.configure(ctx);
+        ctx.log("NeoX Explorer 1.2.0 | F7 > MCP | local HTTP");
     }
 
     void onEvent(xmoonb::Context& ctx, const std::string& sender,
                  const std::string& topic, const std::string& data) override {
-        if (sender != "host" || topic != "neox.ready" || installed) return;
+        if (sender != "host" || topic != "neox.ready" || started) return;
         module = interpreter(data);
+        // Never convert an old stdio opt-in into a TCP listener.
         // Callback addresses may still be in a window's subclass chain or
         // on a present stack when the framework stops. Keep their code valid.
         HMODULE lifetime = nullptr;
         if (stopped || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
             GET_MODULE_HANDLE_EX_FLAG_PIN, reinterpret_cast<LPCWSTR>(self()), &lifetime))
-            return report(ctx, "DX11 overlay cannot start in this session");
+            return report(ctx, "Explorer cannot start in this session");
+        started = true;
         installed = install_dx11_hook();
-        if (!installed) return report(ctx, "DX11 overlay initialization failed");
+        if (!installed) return report(ctx,"DX11 overlay initialization failed");
         ctx.log("Waiting for DX11 Present | F7 / Insert");
         if (module.empty()) return report(ctx, "Python=off; object tree and console unavailable");
         waiting = true;
     }
 
     void onUpdate(xmoonb::Context& ctx, double) override {
-        if (!installed) return;
+        if (!started) return;
         int state = display_state.load();
         if (first_frame && state != -1 && state != displayed) {
             displayed = state;
             ctx.log(state ? "ImGui visible | F7 / Insert" : "ImGui hidden | F7 / Insert");
         }
         auto now = GetTickCount64();
+        if (g_py_ready && pPyIsInit() && !(finalizing && finalizing())) {
+            if (installed) service_bridge();
+            mcp.update(ctx);
+        }
         if (now < next) return;
         next = now + 200;
         if (bound && (!pPyIsInit() || (finalizing && finalizing()))) {
-            if (g_py_ready.exchange(false)) report(ctx, "Python stopped");
+            if (g_py_ready.exchange(false)) {
+                mcp.shutdown(false);
+                report(ctx, "Python stopped");
+            }
             return;
         }
         if (!waiting) return;
@@ -231,19 +242,20 @@ public:
             error = start_core(mods);
         }
         if (!error.empty()) return report(ctx, error);
+        if (installed) submit_py("roots", json::object());
         ctx.log("Embedded neox_explorer_core.py ready | nxe_submit / nxe_poll");
     }
 
     void onUnload(xmoonb::Context& ctx) override {
-        if (!installed) return;
+        if (!started) return;
         stopped = true;
         g_py_ready = false;
-        MH_DisableHook(MH_ALL_HOOKS);
-        // Never wait under the GIL for a frame that is entering Python.
-        // An in-flight frame will finish its own shutdown before returning.
+        mcp.shutdown(bound && pPyIsInit() && !(finalizing && finalizing()));
+        if (installed) MH_DisableHook(MH_ALL_HOOKS);
+        // An in-flight frame can finish its own shutdown before returning.
         std::unique_lock<std::recursive_mutex> guard(frame_lock, std::try_to_lock);
         if (guard) {
-            finish_overlay();
+            if (installed) finish_overlay();
             if (bound && pPyIsInit() && !(finalizing && finalizing())) {
                 Gil gil;
                 if (g_fn_submit) pPyDecRef(g_fn_submit);
@@ -255,4 +267,4 @@ public:
         ctx.log("Explorer stopped");
     }
 };
-XMOONB_MOD(Explorer, "neoxexplorer", "NeoX Explorer", "1.0.0", "")
+XMOONB_MOD(Explorer, "neoxexplorer", "NeoX Explorer", "1.2.0", "")

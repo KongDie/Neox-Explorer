@@ -31,6 +31,10 @@ extern "C" __declspec(dllexport) void key(int vk) {
     SendMessageW(window,WM_KEYUP,vk,0xc0000001);
 }
 
+extern "C" __declspec(dllexport) void character(int ch) {
+    SendMessageW(window, WM_CHAR, (WPARAM)ch, 1);
+}
+
 extern "C" __declspec(dllexport) void mouse(int x, int y, int button) {
     LPARAM pos = MAKELPARAM(x, y);
     SendMessageW(window, WM_MOUSEMOVE, 0, pos);

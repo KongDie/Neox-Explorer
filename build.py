@@ -17,7 +17,7 @@ IMGUI = DEPS / "imgui"
 MH = DEPS / "minhook"
 FLAGS = ["-m64", "-O2", "-DNOMINMAX", "-DNDEBUG", "-fno-ident"]
 LIBS = ["-ld3d11", "-ld3dcompiler", "-ldxgi", "-ldwmapi", "-lgdi32", "-luser32", "-limm32"]
-NOTICES = ("README.md", "LICENSE", "THIRD-PARTY.txt", "COPYING.MinGW-w64-runtime.txt")
+NOTICES = ("README.md", "CHANGELOG.md", "LICENSE", "THIRD-PARTY.txt", "COPYING.MinGW-w64-runtime.txt")
 
 
 def toolchain():
@@ -33,18 +33,18 @@ def toolchain():
 
 def original():
     lines = (ROOT / "tests/original.sha256").read_text(encoding="ascii").splitlines()
+    # These four files now implement live updates. Exercise them in verify.py.
+    changed = {"nxe_adapter.inl", "nxe_model.hpp", "nxe_tree.hpp", "nxe_view.inl"}
+    verified = 0
     for line in lines:
         digest, name = line.split()
+        if name in changed:
+            continue
         data = (SRC / "overlay" / name).read_bytes()
-        if name == "nxe_view.inl":
-            # Only the displayed version differs from the archived UI.
-            current = b'ImGui::TextDisabled("1.0");'
-            if data.count(current) != 1:
-                raise SystemExit("Incorrect panel version")
-            data = data.replace(current, b'ImGui::TextDisabled("1.2");')
         if hashlib.sha256(data).hexdigest() != digest:
             raise SystemExit("Changed original Explorer file: " + name)
-    print(f"Verified {len(lines)} original NeoX Explorer files", flush=True)
+        verified += 1
+    print(f"Verified {verified} unmodified original Explorer files", flush=True)
 
 
 def vendor():
@@ -72,42 +72,47 @@ def vendor():
         return list(pool.map(compile_one, sources))
 
 
-def build(sdk, core):
+def build(sdk, core, destination=OUT):
     if not (sdk / "xmoonb/mod.hpp").is_file():
         raise SystemExit("Pass --sdk <XMoonB>/sdk")
     if not core.is_file() or core.name != "neox_explorer_core.py":
         raise SystemExit("Pass --core <private-directory>/neox_explorer_core.py")
     if core.is_relative_to(ROOT):
         raise SystemExit("Keep the standalone Python core outside the public repository")
+    if b'def _mcp_console(' not in core.read_bytes():
+        raise SystemExit("MCP requires the matching Python backend (1.2.0)")
     toolchain()
     objects = vendor()
     includes = ["-I" + str(d) for d in (sdk, DEPS, IMGUI, MH / "include", SRC / "overlay")]
-    with tempfile.TemporaryDirectory(dir=OUT) as stage:
+    destination.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination) as stage:
         tmp = Path(stage)
         subprocess.run(["windres", "-I", core.parent, "-i", SRC / "plugin.rc", "-O", "coff", "-o", "version.o"],
                        cwd=tmp, check=True)
         dll = tmp / "NeoxExplorer.dll"
         subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", *FLAGS, *includes,
-                        SRC / "plugin.cpp", "version.o", *objects, "-static", "-shared", "-s",
+                        SRC / "plugin.cpp", SRC / "mcp/server.cpp", "version.o", *objects, "-static", "-shared", "-s",
                         # MinGW derives its preferred DLL base from the output name.
                         # Keep the random staging path out of that calculation.
-                        "-Wl,--no-insert-timestamp", *LIBS, "-o", dll.name], cwd=tmp, check=True)
+                        "-Wl,--no-insert-timestamp", *LIBS, "-lws2_32", "-lbcrypt", "-lcrypt32", "-o", dll.name], cwd=tmp, check=True)
         if dll.read_bytes().count(core.read_bytes()) != 1:
             raise RuntimeError("Embedded core differs from the supplied file")
         archive = tmp / "NeoxExplorer-win-x64.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(dll, "plugin/" + dll.name)
-            z.write(ROOT / "docs/preview.png", "NeoxExplorer/docs/preview.png")
+            for doc in ("preview-mcp.png", "mcp-script.png", "MCP.md", "DeepSeek.md"):
+                z.write(ROOT / "docs" / doc, "NeoxExplorer/docs/" + doc)
             for file in NOTICES:
                 z.write(ROOT / file, "NeoxExplorer/" + file)
         for path in (dll, archive):
-            path.replace(OUT / path.name)
-            print("Built", OUT / path.name)
+            path.replace(destination / path.name)
+            print("Built", destination / path.name)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path, default=ROOT.parent / "XMoonB/sdk")
     parser.add_argument("--core", type=Path, required=True, help="Path to the separately supplied original script")
+    parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args()
-    build(args.sdk.resolve(), args.core.resolve())
+    build(args.sdk.resolve(), args.core.resolve(), args.out.resolve())

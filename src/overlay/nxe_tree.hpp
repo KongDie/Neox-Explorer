@@ -20,7 +20,8 @@ struct Tree {
                int index, int depth) {
         if (--budget < 0) return;
         size_t at = rows.size();
-        string key = parentKey + "/" + std::to_string(index) + ":" + n.oid;
+        // Siblings are unique by oid. Positions change when a node is inserted.
+        string key = parentKey + "/" + (n.oid.empty() ? "#" + std::to_string(index) : n.oid);
         string path = parentPath.empty() ? n.label : parentPath + " / " + n.label;
         bool cycle = ancestors.count(n.oid) != 0;
         bool opened = m.opened.count(key) != 0 && !cycle;
@@ -59,6 +60,24 @@ struct Tree {
             else if (!contains(n.label,filter) && !contains(n.type,filter)) rows.resize(at);
         }
     }
+    void sync(Model& m, double now) const {
+        if (!m.live || now < m.nextSync || m.syncId || m.rootsId || m.inspectId ||
+            !m.rootError.empty() || m.pending.size() >= 8) return;
+        m.nextSync = now + .5;
+        Json requests = Json::array();
+        size_t scanned = 0;
+        while (scanned < rows.size() && requests.size() < 2) {
+            m.syncCursor %= rows.size();
+            const auto& row = rows[m.syncCursor++];
+            ++scanned;
+            if (row.kind != Row::Object || row.cycle || !row.open || !m.opened.count(row.key)) continue;
+            const auto b = m.branches.find(row.node.oid);
+            if (b == m.branches.end() || b->second.pending || b->second.manualOnly || !b->second.loaded) continue;
+            requests.push_back({{"oid",row.node.oid},{"offset",b->second.page.offset}});
+        }
+        m.syncId = m.post("sync", {{"branches",requests},{"selected",m.selected.oid}});
+        if (!m.syncId) m.live = false;
+    }
     void rebuild(Model& m, int rootScope, const string& query) {
         if (!m.dirty && query == filter && scope == rootScope) return;
         scope = rootScope; filter = query; m.dirty = false;
@@ -68,6 +87,15 @@ struct Tree {
         for (const auto& n : m.roots) {
             if (n.label.find(prefixes[scope]) == 0) visit(m,n,"","",i,0);
             ++i;
+        }
+        if (!m.selected.key.empty()) {
+            for (const auto& row : rows) {
+                if (row.kind == Row::Object && row.key == m.selected.key) {
+                    m.selected.label = row.node.label;
+                    m.selected.path = row.path;
+                    break;
+                }
+            }
         }
         if (budget <= 0) {
             Row warning; warning.kind = Row::Limit; warning.key = "limit";

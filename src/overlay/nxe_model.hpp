@@ -164,6 +164,7 @@ struct Branch {
     bool loaded = false;
     Page page;
     string error;
+    bool manualOnly = false;
 };
 struct Selection {
     string oid, label, path, key;
@@ -184,6 +185,10 @@ struct Model {
     std::function<bool(int,const string&,const Json&)> send;
     std::unordered_map<int,Pending> pending;
     int nextId = 0, rootsId = 0, inspectId = 0, searchId = 0;
+    int syncId = 0;
+    bool live = true;
+    double nextSync = 0;
+    size_t syncCursor = 0;
     unsigned revision = 0;
     std::vector<Node> roots, results;
     std::unordered_map<string, Branch> branches;
@@ -244,6 +249,7 @@ struct Model {
         rootsId = post("roots", Json::object());
         if (!rootsId) { rootError = "Refresh failed. Try again."; return; }
         // The backend discards all references on refresh, including old search hits.
+        syncId = 0; syncCursor = 0; nextSync = 0;
         roots.clear(); results.clear(); branches.clear(); opened.clear();
         console.refresh();
         selected = {}; back.clear(); forward.clear(); page = {};
@@ -264,7 +270,7 @@ struct Model {
         if (!opened.erase(key)) {
             opened.insert(key);
             auto& b = branches[oid];
-            children(oid, b.page.offset, !b.error.empty());
+            children(oid, b.page.offset, true);
         }
         dirty = true;
     }
@@ -312,6 +318,7 @@ struct Model {
         if (!searchId) searchError = "Search failed.";
     }
     bool current(int id, const Pending& r) const {
+        if (r.action == "sync") return id == syncId && r.epoch == console.epoch;
         if (r.action == "watch") return id == console.watch.pending;
         if (r.action == "roots") return id == rootsId;
         if (r.action == "inspect") return id == inspectId && r.oid == selected.oid;
@@ -326,7 +333,11 @@ struct Model {
         auto r = it->second;
         pending.erase(it);
         if (!current(id, r)) return;
-        if (r.action == "children") {
+        if (r.action == "sync") {
+            syncId = 0; live = false;
+            log.append(2, "Live updates paused: " + reason);
+            return;
+        } else if (r.action == "children") {
             auto& b = branches.at(r.oid);
             b.pending = 0; b.error = reason; dirty = true;
         } else if (r.action == "inspect") { inspectId = 0; inspectError = reason; }
@@ -345,6 +356,62 @@ struct Model {
             if (now - p.second.sent > std::chrono::seconds(15)) timedOut.push_back(p.first);
         for (int id : timedOut) fail(id,"No response in 15 s. Check the data source.");
     }
+    void updateBranch(const string& oid, const Json& data) {
+        Branch updated;
+        updated.rows = nodes(data.at("items"));
+        updated.page.read(data, (int)updated.rows.size());
+        updated.loaded = true;
+        branches.at(oid) = std::move(updated);
+        dirty = true;
+    }
+    void mergeLive(const Json& data) {
+        auto newRoots = nodes(data.at("roots"));
+        for (const auto& pageData : data.at("pages")) {
+            auto oid = field(pageData,"oid");
+            auto it = branches.find(oid);
+            // A manual reload/page change takes priority over this snapshot.
+            if (it != branches.end() && !it->second.pending) updateBranch(oid,pageData);
+        }
+        for (const auto& id : data.at("oversized")) {
+            auto it = branches.find(id.get<string>());
+            if (it != branches.end() && !it->second.manualOnly) {
+                it->second.manualOnly = true;
+                log.append(1, "Large branch (>2000 children): use Reload children.");
+            }
+        }
+        std::unordered_set<string> retired;
+        for (const auto& item : data.at("retired")) retired.insert(item.get<string>());
+        if (!retired.empty()) {
+            for (const auto& oid : retired) branches.erase(oid);
+            for (auto it = opened.begin(); it != opened.end();) {
+                const auto pos = it->find_last_of('/');
+                if (retired.count(it->substr(pos+1))) it = opened.erase(it);
+                else ++it;
+            }
+            auto trim = [&](auto& rows) {
+                rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const auto& row) {
+                    return retired.count(row.oid) != 0;
+                }), rows.end());
+            };
+            trim(back); trim(forward); trim(results);
+            if (retired.count(selected.oid)) {
+                selected = {}; details = nullptr; inspectId = 0; page = {};
+                inspectError.clear();
+            }
+        }
+        if (!selected.oid.empty() && !inspectId && field(data,"selected") == selected.oid &&
+            field(details,"oid") == selected.oid && data.contains("scalars")) {
+            const auto& scalars = data.at("scalars");
+            for (auto& attr : details.at("attrs")) {
+                auto it = scalars.find(field(attr,"name"));
+                if (it != scalars.end() && it->is_string() && field(attr,"child_oid").empty())
+                    attr["val"] = *it;
+            }
+        }
+        roots = std::move(newRoots);
+        rootError.clear();
+        dirty = true;
+    }
     void receive(const Json& msg) {
         int id = msg.at("id").get<int>();
         auto it = pending.find(id);
@@ -359,16 +426,14 @@ struct Model {
             if (d.contains("error")) { fail(id, d.at("error").get<string>()); return; }
             if ((r.action == "inspect" || r.action == "children") && field(d,"oid") != r.oid)
                 throw std::runtime_error("Response object mismatch");
-            if (r.action == "roots") {
+            if (r.action == "sync") {
+                mergeLive(d);
+                syncId = 0;
+            } else if (r.action == "roots") {
                 roots = nodes(d.at("roots")); rootsId = 0; dirty = true;
                 log.append(0,"Hierarchy refreshed  /  " + std::to_string(roots.size()) + " roots");
             } else if (r.action == "children") {
-                Branch updated;
-                updated.rows = nodes(d.at("items"));
-                updated.page.read(d, (int)updated.rows.size());
-                updated.loaded = true;
-                branches.at(r.oid) = std::move(updated);
-                dirty = true; // Do not reopen a branch collapsed while loading.
+                updateBranch(r.oid,d);
             } else if (r.action == "inspect") {
                 if (!d.at("attrs").is_array() || !d.at("methods").is_array())
                     throw std::runtime_error("Malformed inspector rows");
