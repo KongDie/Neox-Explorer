@@ -1,157 +1,258 @@
-#include "explorer.hpp"
-#include "inspector.hpp"
-#include "schema.hpp"
-#include "console.hpp"
-#include "log.hpp"
-#include "plugins.hpp"
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi.h>
+
+#include <string>
+#include <vector>
+#include <unordered_map>
+#include <mutex>
+#include <atomic>
+#include <cstring>
+
 #include <filesystem>
-#include <fstream>
-#include <set>
+#include <xmoonb/mod.hpp>
+#include "json.hpp"
+#include "imgui.h"
+#include "imgui_impl_win32.h"
+#include "imgui_impl_dx11.h"
+#include "MinHook.h"
 
-namespace fs=std::filesystem;
+using json = nlohmann::json;
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
+
+static const GUID kIID_ID3D11Device = {0xdb6f6ddb, 0xac77, 0x4e88, {0x82, 0x53, 0x81, 0x9d, 0xf9, 0xbb, 0xf1, 0x40}};
+static const GUID kIID_ID3D11Texture2D = {0x6f15aaf2, 0xd208, 0x4e89, {0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}};
+
+// ================= Python C-API =================
+using PyIsInit_t   = int(*)();
+using PyEnsure_t   = int(*)();
+using PyRelease_t  = void(*)(int);
+using PyRun_t      = int(*)(const char*);
+using PyModDict_t  = void*(*)();
+using PyDictGet_t  = void*(*)(void*, const char*);
+using PyGetAttr_t  = void*(*)(void*, const char*);
+using PyCallFunc_t = void*(*)(void*, const char*, ...);
+using PyCallObj_t  = void*(*)(void*, void*);
+using PyAsUtf8_t   = const char*(*)(void*);
+using PyDecRef_t   = void(*)(void*);
+using PyErrOcc_t   = void*(*)();
+using PyErrClr_t   = void(*)();
+
+static PyIsInit_t   pPyIsInit = nullptr;
+static PyEnsure_t   pPyEnsure = nullptr;
+static PyRelease_t  pPyRelease = nullptr;
+static PyRun_t      pPyRun = nullptr;
+static PyModDict_t  pPyModDict = nullptr;
+static PyDictGet_t  pPyDictGet = nullptr;
+static PyGetAttr_t  pPyGetAttr = nullptr;
+static PyCallFunc_t pPyCallFunc = nullptr;
+static PyCallObj_t  pPyCallObj = nullptr;
+static PyAsUtf8_t   pPyAsUtf8 = nullptr;
+static PyDecRef_t   pPyDecRef = nullptr;
+static PyErrOcc_t   pPyErrOcc = nullptr;
+static PyErrClr_t   pPyErrClr = nullptr;
+
+static void* g_fn_submit = nullptr;
+static void* g_fn_poll = nullptr;
+static std::atomic<bool> g_py_ready{false};
+
+#include "overlay/nxe_view.inl"
+#include "overlay/dx11.inl"
+
 extern "C" IMAGE_DOS_HEADER __ImageBase;
+static HMODULE self() { return reinterpret_cast<HMODULE>(&__ImageBase); }
 
-// Only update the host's explicit disabled-ID list. Retain comments and
-// unrelated entries, and refuse replacement if another editor changed it.
-bool Panel::toggle(const std::string& id,bool disable) {
-    try {
-        std::wstring path(32768,0);
-        auto size=GetModuleFileNameW(reinterpret_cast<HMODULE>(&__ImageBase),path.data(),DWORD(path.size()));
-        if(!size || size>=path.size()) return false;
-        path.resize(size);
-        auto plugin=fs::path(path).parent_path();
-        if(_wcsicmp(plugin.filename().c_str(),L"plugin")) return false;
-        auto dir=plugin.parent_path()/L"config";
-        auto target=dir/L"disabled.txt";
-        if(GetFileAttributesW(dir.c_str())&FILE_ATTRIBUTE_REPARSE_POINT) return false;
-        auto read=[&]() {
-            if(!fs::exists(fs::symlink_status(target))) return std::string{};
-            if((GetFileAttributesW(target.c_str())&FILE_ATTRIBUTE_REPARSE_POINT) ||
-               !fs::is_regular_file(target) || fs::file_size(target)>65536)
-                throw std::runtime_error("invalid config");
-            std::ifstream file(target,std::ios::binary);
-            if(!file) throw std::runtime_error("config unavailable");
-            return std::string(std::istreambuf_iterator<char>(file),{});
-        };
-        auto original=read();
-        bool bom=original.rfind("\xef\xbb\xbf",0)==0;
-        std::istringstream in(original.substr(bom?3:0));
-        std::string data=bom?"\xef\xbb\xbf":"",line;
-        while(std::getline(in,line)){
-            auto first=line.find_first_not_of(" \t\r");
-            if(first==std::string::npos || line.substr(first,line.find_last_not_of(" \t\r")-first+1)!=id)
-                data+=line+"\n";
-        }
-        if(disable) data+=id+"\n";
-        if(data.size()>65536) return false;
-        auto tmp=dir/(L".neox-"+std::to_wstring(GetCurrentProcessId())+L".tmp");
-        HANDLE fd=CreateFileW(tmp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-        if(fd==INVALID_HANDLE_VALUE) return false;
-        DWORD written=0;
-        bool ok=WriteFile(fd,data.data(),DWORD(data.size()),&written,nullptr) && written==data.size();
-        CloseHandle(fd);
-        try {
-            if(ok && read()==original && MoveFileExW(tmp.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) return true;
-        } catch(...) {}
-        DeleteFileW(tmp.c_str());
-    } catch(...) {}
-    return false;
+// Use the same interpreter selected by the NeoX loader. There is no second
+// version.dll, interpreter initialization, external .py path or startup thread.
+static std::wstring interpreter(const std::string& engine) {
+    namespace fs = std::filesystem;
+    wchar_t path[32768], text[1024];
+    DWORD n = GetModuleFileNameW(self(), path, 32768);
+    if (!n || n >= 32768) throw std::runtime_error("plugin path unavailable");
+    auto ini = fs::path(path).parent_path().parent_path() / "loader.ini";
+    GetPrivateProfileStringW(L"NeoX", L"Python", L"auto", text, 1024, ini.c_str());
+    if (!_wcsicmp(text, L"off")) return {};
+    GetPrivateProfileStringW(L"NeoX", L"PythonModule", L"", text, 1024, ini.c_str());
+    return *text ? std::wstring(text) : fs::u8path(engine).wstring();
 }
 
-class Suite final : public xmoonb::Mod {
-    Channel channel;
-    Explorer tree{channel};
-    Inspector fields{channel};
-    Schema schema;
-    Log log{channel};
-    Console console{channel};
-    Plugins plugins{channel};
-    std::thread ui;
-    bool neox=false;
-    using Text=std::string;
-    using Context=xmoonb::Context;
-    std::map<Text,xmoonb::Mod*> handlers;
-    void bind(xmoonb::Mod& part,std::initializer_list<const char*> names) {
-        for(auto name:names) handlers.emplace(name,&part);
-    }
-    void close() {
-        channel.quit=true;
-        if(ui.joinable()) ui.join();
-    }
-    void process(Context& c,const Text& line) {
-        auto split=line.find(' ');
-        Text key=line.substr(0,split);
-        if(key=="@shown" || key=="@hidden") {
-            c.log(key=="@shown"?"F7 window shown":"F7 window hidden");
-            return;
-        }
-        if(key=="@error") {c.log(line);return;}
-        if(handlers.count(key) || key=="explorer.toggle") {
-            onCommand(c,key,split==Text::npos?"":line.substr(split+1));
-            return;
-        }
-        // Forward other mods' commands through the host's deferred queue.
-        // Never call the host's command dispatcher recursively.
-        if(neox) {
-            auto version=GetModuleHandleW(L"version.dll");
-            auto proc=version?GetProcAddress(version,"XMoonB_PostCommand"):nullptr;
-            int (*post)(const char*)=nullptr;
-            static_assert(sizeof(post)==sizeof(proc));
-            std::memcpy(&post,&proc,sizeof(post));
-            if(post && post(line.c_str())) return;
-        }
-        c.log("Unknown command or host busy: "+key);
-    }
-public:
-    ~Suite() override {close();}
-    void onLoad(Context& c) override {
-        tree.onLoad(c);fields.onLoad(c);schema.onLoad(c);
-        log.onLoad(c);console.onLoad(c);plugins.onLoad(c);
-        c.listen("host.started");
-        c.listen("host.stopping");
-        c.command("explorer.toggle","show or hide the native Explorer window");
-        bind(tree,{"objects"});
-        bind(fields,{"inspect"});
-        if(c.find<NXGameV1>(NX_GAME,NX_GAME_VERSION)) {
-            bind(tree,{"children","search","select","tree.refresh"});
-            bind(fields,{"edit","invoke","back","forward","inspector.refresh"});
-            bind(schema,{"gameapi"});
-        }
-        bind(log,{"logs","logs.clear"});
-        bind(console,{"py","history","console.clear"});
-        bind(plugins,{"plugins","plugins.refresh","plugins.toggle"});
-    }
-    void onEvent(Context& c,const Text& sender,const Text& topic,const Text& data) override {
-        if(topic=="host.started" && sender=="host" && !ui.joinable()) {
-            neox=data=="neox";
-            ui=std::thread(runWindow,std::ref(channel));
-        } else if(topic=="host.stopping" && sender=="host") {
-            channel.quit=true;
-        } else if(topic=="host.catalog") plugins.onEvent(c,sender,topic,data);
-        else if(topic=="host.log") log.onEvent(c,sender,topic,data);
-        else if(topic=="xmoonb.selected" || topic=="game.scene"){
-            fields.onEvent(c,sender,topic,data);
-            if(topic=="game.scene" && sender=="host") channel.send("tree.refresh");
-        }
-    }
-    void onCommand(Context& c,const Text& key,const Text& args) override {
-        if(key=="explorer.toggle") {channel.post({"ui","toggle",{},{},{},{}});return;}
-        auto it=handlers.find(key);
-        if(it!=handlers.end()) it->second->onCommand(c,key,args);
-    }
-    void onUpdate(Context& c,double) override {
-        for(int i=0;i<12;i++){
-            auto line=channel.next();
-            if(line.empty()) break;
-            if(line=="@ready") c.log("F7 ready | NeoX Explorer");
-            else process(c,line);
-        }
-    }
-    void onUnload(Context& c) override {
-        close();
-        plugins.onUnload(c);console.onUnload(c);log.onUnload(c);
-        schema.onUnload(c);fields.onUnload(c);tree.onUnload(c);
-        c.log("Explorer stopped");
+template<class T> static bool bind_api(HMODULE module, T& fn, const char* name) {
+    auto proc = GetProcAddress(module, name);
+    static_assert(sizeof(proc) == sizeof(fn));
+    std::memcpy(&fn, &proc, sizeof(fn));
+    return fn != nullptr;
+}
+
+static PyIsInit_t finalizing = nullptr;
+static bool bind_python(HMODULE h) {
+    if (!bind_api(h, finalizing, "Py_IsFinalizing")) bind_api(h, finalizing, "_Py_IsFinalizing");
+    return bind_api(h, pPyIsInit, "Py_IsInitialized") &&
+           bind_api(h, pPyEnsure, "PyGILState_Ensure") &&
+           bind_api(h, pPyRelease, "PyGILState_Release") &&
+           bind_api(h, pPyRun, "PyRun_SimpleString") &&
+           bind_api(h, pPyModDict, "PyImport_GetModuleDict") &&
+           bind_api(h, pPyDictGet, "PyDict_GetItemString") &&
+           bind_api(h, pPyGetAttr, "PyObject_GetAttrString") &&
+           bind_api(h, pPyCallFunc, "PyObject_CallFunction") &&
+           bind_api(h, pPyCallObj, "PyObject_CallObject") &&
+           bind_api(h, pPyAsUtf8, "PyUnicode_AsUTF8") &&
+           bind_api(h, pPyDecRef, "Py_DecRef") &&
+           bind_api(h, pPyErrOcc, "PyErr_Occurred") &&
+           bind_api(h, pPyErrClr, "PyErr_Clear");
+}
+
+struct Gil {
+    int state = pPyEnsure();
+    ~Gil() {
+        if (pPyErrOcc()) pPyErrClr();
+        pPyRelease(state);
     }
 };
-XMOONB_MOD(Suite,"neoxexplorer","NeoX Explorer","1.0.0","")
+
+static std::string embedded_core() {
+    auto res = FindResourceW(self(), MAKEINTRESOURCEW(101), MAKEINTRESOURCEW(10));
+    auto blob = res ? LoadResource(self(), res) : nullptr;
+    auto data = blob ? static_cast<const char*>(LockResource(blob)) : nullptr;
+    if (!data) throw std::runtime_error("missing embedded neox_explorer_core.py");
+    std::string source(data, SizeofResource(self(), res));
+    if (source.compare(0, 3, "\xef\xbb\xbf") == 0) source.erase(0, 3);
+    // The timer belongs to Python. Reuse its module, and keep the original
+    // script's globals separate from the host's __main__.
+    return "try:\n"
+           "    if '_xmb_nxe_core' not in globals():\n"
+           "        _xmb_nxe_tmp = __import__('types').ModuleType('neox_explorer_core')\n"
+           "        exec(compile(" + json(source).dump() +
+           ", 'neox_explorer_core.py', 'exec'), vars(_xmb_nxe_tmp))\n"
+           "        _xmb_nxe_core = _xmb_nxe_tmp\n"
+           "        del _xmb_nxe_tmp\n"
+           "    _xmb_nxe_error = ''\n"
+           "except Exception:\n"
+           "    _xmb_nxe_error = __import__('traceback').format_exc()\n";
+}
+
+// Invoked on an XMoonB update. The original _pump still runs on the
+// engine's timer. Only its submit and poll functions cross into rendering.
+static std::string start_core(void* modules) {
+    auto code = embedded_core();
+    if (pPyRun(code.c_str()) != 0) return "could not start embedded Python core";
+    auto main = pPyDictGet(modules, "__main__");
+    if (!main) return "Python __main__ unavailable";
+    auto err = pPyGetAttr(main, "_xmb_nxe_error");
+    if (!err) return "Python bootstrap status missing";
+    auto detail = pPyAsUtf8(err);
+    std::string message = detail ? detail : "invalid Python bootstrap status";
+    pPyDecRef(err);
+    if (!message.empty()) return message;
+    auto core = pPyGetAttr(main, "_xmb_nxe_core");
+    if (!core) return "missing embedded core";
+    g_fn_submit = pPyGetAttr(core, "nxe_submit");
+    g_fn_poll = pPyGetAttr(core, "nxe_poll");
+    pPyDecRef(core);
+    if (!g_fn_submit || !g_fn_poll) return "missing nxe_submit / nxe_poll";
+    g_py_ready = true;
+    submit_py("roots", json::object());
+    return {};
+}
+
+class Explorer final : public xmoonb::Mod {
+    bool installed = false, waiting = false, bound = false;
+    int displayed = -1;
+    ULONGLONG next = 0, start = 0, modules_ready = 0;
+    std::wstring module;
+    HMODULE python = nullptr;
+
+    void report(xmoonb::Context& ctx, const std::string& reason) {
+        waiting = false;
+        ctx.log(reason);
+        add_log(2, reason);
+    }
+public:
+    void onLoad(xmoonb::Context& ctx) override {
+        ctx.listen("neox.ready");
+        ctx.log("NeoX Explorer 1.2.0 | original ImGui / DX11");
+    }
+
+    void onEvent(xmoonb::Context& ctx, const std::string& sender,
+                 const std::string& topic, const std::string& data) override {
+        if (sender != "host" || topic != "neox.ready" || installed) return;
+        module = interpreter(data);
+        // Callback addresses may still be in a window's subclass chain or
+        // on a present stack when the framework stops. Keep their code valid.
+        HMODULE lifetime = nullptr;
+        if (stopped || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+            GET_MODULE_HANDLE_EX_FLAG_PIN, reinterpret_cast<LPCWSTR>(self()), &lifetime))
+            return report(ctx, "DX11 overlay cannot start in this session");
+        installed = install_dx11_hook();
+        if (!installed) return report(ctx, "DX11 overlay initialization failed");
+        ctx.log("Waiting for DX11 Present | F7 / Insert");
+        if (module.empty()) return report(ctx, "Python=off; object tree and console unavailable");
+        waiting = true;
+    }
+
+    void onUpdate(xmoonb::Context& ctx, double) override {
+        if (!installed) return;
+        int state = display_state.load();
+        if (first_frame && state != -1 && state != displayed) {
+            displayed = state;
+            ctx.log(state ? "ImGui visible | F7 / Insert" : "ImGui hidden | F7 / Insert");
+        }
+        auto now = GetTickCount64();
+        if (now < next) return;
+        next = now + 200;
+        if (bound && (!pPyIsInit() || (finalizing && finalizing()))) {
+            if (g_py_ready.exchange(false)) report(ctx, "Python stopped");
+            return;
+        }
+        if (!waiting) return;
+        if (!bound) {
+            if (!GetModuleHandleExW(0, module.c_str(), &python)) return;
+            if (!bind_python(python)) return report(ctx, "NeoX Python C API unavailable");
+            bound = true;
+            if (!pPyIsInit() || (finalizing && finalizing())) return;
+        }
+        std::string error;
+        {
+            Gil gil;
+            void* mods = pPyModDict();
+            if (!mods) return;
+            if (!start) start = now;
+            if (now - start < 60000 && (!pPyDictGet(mods, "game_kernel") ||
+                !pPyDictGet(mods, "common_tools.timer") || !pPyDictGet(mods, "cc"))) {
+                modules_ready = 0;
+                return;
+            }
+            // Preserve the original two-second settling interval without
+            // sleeping on the framework's update or the game's Python thread.
+            if (!modules_ready) modules_ready = now;
+            if (now - modules_ready < 2000) return;
+            waiting = false;
+            error = start_core(mods);
+        }
+        if (!error.empty()) return report(ctx, error);
+        ctx.log("Embedded neox_explorer_core.py ready | nxe_submit / nxe_poll");
+    }
+
+    void onUnload(xmoonb::Context& ctx) override {
+        if (!installed) return;
+        stopped = true;
+        g_py_ready = false;
+        MH_DisableHook(MH_ALL_HOOKS);
+        // Never wait under the GIL for a frame that is entering Python.
+        // An in-flight frame will finish its own shutdown before returning.
+        std::unique_lock<std::recursive_mutex> guard(frame_lock, std::try_to_lock);
+        if (guard) {
+            finish_overlay();
+            if (bound && pPyIsInit() && !(finalizing && finalizing())) {
+                Gil gil;
+                if (g_fn_submit) pPyDecRef(g_fn_submit);
+                if (g_fn_poll) pPyDecRef(g_fn_poll);
+                g_fn_submit = g_fn_poll = nullptr;
+            }
+            if (python) FreeLibrary(python);
+        }
+        ctx.log("Explorer stopped");
+    }
+};
+XMOONB_MOD(Explorer, "neoxexplorer", "NeoX Explorer", "1.2.0", "")

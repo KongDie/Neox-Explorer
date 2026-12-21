@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.cmd text eol=crlf
 COPYING.MinGW-w64-runtime.txt -text -diff
+src/overlay/nxe_* -text
+third_party/** -text

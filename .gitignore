@@ -20,3 +20,6 @@ __pycache__/
 .venv/
 .vs/
 .env
+
+# External Explorer backend. Never commit the standalone script.
+neox_explorer_core.py
