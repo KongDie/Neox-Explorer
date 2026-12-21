@@ -79,8 +79,8 @@ def build(sdk, core, destination=OUT):
         raise SystemExit("Pass --core <private-directory>/neox_explorer_core.py")
     if core.is_relative_to(ROOT):
         raise SystemExit("Keep the standalone Python core outside the public repository")
-    if b'def _mcp_console(' not in core.read_bytes():
-        raise SystemExit("MCP requires the matching Python backend (1.2.0)")
+    if b'def _mcp_full_console(' not in core.read_bytes():
+        raise SystemExit("MCP requires the matching Python backend (1.3.0)")
     toolchain()
     objects = vendor()
     includes = ["-I" + str(d) for d in (sdk, DEPS, IMGUI, MH / "include", SRC / "overlay")]

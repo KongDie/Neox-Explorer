@@ -1,5 +1,22 @@
 # NeoX Explorer 更新记录
 
+## [1.3.0](https://github.com/KongDie/Neox-Explorer/releases/tag/v1.3.0)
+
+### 从 1.2.0 升级
+
+关闭实例，将旧 DLL 备份到插件目录外，替换 `XMoonB/plugin/NeoxExplorer.dll` 即可。保留原有 XMoonB 和 MCP 客户端配置。重新启动后在 F7 开启服务，用 `nxe_status` 确认版本。控制台权限默认关闭。
+
+### MCP 控制台和界面
+
+- 在 **F7 → MCP → Console access** 下新增 **Review all**、**Limited** 和 **Unrestricted** 三档权限。每次重新授权默认使用 **Limited**。
+- **Review all** 逐条显示待运行的 Python 代码和目标，允许单次批准、拒绝和 45 秒超时。等待期间可继续浏览对象。**Unrestricted** 需在本机明确启用，随后可以直接执行完整 Python。切档、撤销权限或停服会取消待审命令。
+- `nxe_status` 新增 `consoleMode`。沿用原来的九个工具和连接配置。草稿始终需要手动执行，客户端无法自行切换权限。
+- F7 的档位、审核提示和场景错误提示统一使用英文。保留对象、脚本和输出的原始语言。详见 [MCP 使用说明](docs/MCP.md) 和 [DeepSeek 教程](docs/DeepSeek.md)。
+
+### 验证范围
+
+在 Windows x64 隔离宿主验证了 F7 单次批准、拒绝、45 秒未审核自动取消、客户端取消、切档撤权、免审核脚本及停服重启。两种启动模式和官方 Python MCP SDK 测试均已通过。实际游戏与 DeepSeek 桌面端的端到端联调仍待验证。
+
 ## [1.2.0](https://github.com/KongDie/Neox-Explorer/releases/tag/v1.2.0)
 
 ### 从 1.0.0 升级

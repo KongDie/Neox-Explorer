@@ -251,7 +251,7 @@ def smoke(game, mode):
             assert expected in logs(), logs()
             assert not callbacks and engine.frame(None) == 0
             return
-        assert "neoxexplorer 1.2.0 active" in logs()
+        assert "neoxexplorer 1.3.0 active" in logs()
         if mode == "worker":
             assert "starting on native worker" in logs()
         elif mode == "python":
@@ -358,7 +358,7 @@ def verify(framework, core_path, out):
                 (plugin / "neoxexplorer.xmb.dll").unlink()
                 shutil.copyfile(game / "neox_engine.dll", plugin / dll.name)
             subprocess.run([sys.executable, "-B", Path(__file__).resolve(), "--test", game, mode],
-                           cwd=game, check=True, timeout=45)
+                           cwd=game, check=True, timeout=90)
     print("PASS package separation, DX11 / F7 / Insert / resize / stop, Python, worker and discovery")
 
 

@@ -2,19 +2,36 @@
 #include "local.hpp"
 
 namespace explorer_mcp {
+// Stable CPython PyMethodDef layout (the plugin has no link-time Python dependency).
+// The engine timer consumes the one-shot permit just before starting full Python.
+// A revocation from the render thread need not wait for the next host update.
+struct MethodDef {
+    const char* name;
+    void* (*call)(void*,void*);
+    int flags;
+    const char* doc;
+};
+static void* (*boolFromLong)(long);
+static unsigned long long (*asUnsigned)(void*);
+static void* takePermit(void*,void* argument) {
+    uint64_t ticket=asUnsigned(argument);
+    if(pPyErrOcc()) return nullptr;
+    return boolFromLong(ticket && ui.permit.compare_exchange_strong(ticket,0));
+}
 class Bridge {
     void* exchange = nullptr;
-    bool consoleWasOn = false;
+    void* authorize = nullptr;
     std::string invoke(const char* payload) {
         Gil gil;
-        void* result = pPyCallFunc(exchange,"s",payload);
+        void* result = authorize ? pPyCallFunc(exchange,"sO",payload,authorize)
+                                 : pPyCallFunc(exchange,"s",payload);
         if (!result) return R"({"error":"Explorer backend unavailable"})";
         const char* decoded = pPyAsUtf8(result);
         std::string text = decoded ? decoded : R"({"error":"Invalid backend reply"})";
         pPyDecRef(result);
         return text;
     }
-    void bind() {
+    void bind(HMODULE python) {
         Gil gil;
         void* modules = pPyModDict();
         void* main = modules ? pPyDictGet(modules,"__main__") : nullptr;
@@ -24,6 +41,12 @@ class Bridge {
             pPyDecRef(core);
         }
         if (!exchange) throw std::runtime_error("Missing MCP backend");
+        static MethodDef check{"take_console_permit",takePermit,0x0008 /* METH_O */,nullptr};
+        void* (*makeFunction)(MethodDef*,void*,void*)=nullptr;
+        if (bind_api(python,makeFunction,"PyCFunction_NewEx") &&
+            bind_api(python,boolFromLong,"PyBool_FromLong") &&
+            bind_api(python,asUnsigned,"PyLong_AsUnsignedLongLong"))
+            authorize=makeFunction(&check,nullptr,nullptr);
     }
     void notice(const std::string& text) {
         std::lock_guard<std::mutex> guard(ui.lock);
@@ -34,7 +57,7 @@ public:
         int port=parsePort(ctx.setting("mcp_port"));
         ui.preferred=port?port:defaultPort;
     }
-    void update(xmoonb::Context& ctx) {
+    void update(xmoonb::Context& ctx, HMODULE python) {
         const int want=ui.target.load();
         if (!want) {
             if (ui.port) { shutdown(true); ctx.log("MCP off"); }
@@ -43,7 +66,7 @@ public:
         try {
             if (!ui.port) {
                 if (want<1 || want>65535) throw std::runtime_error("Invalid TCP port");
-                bind();
+                bind(python);
                 startHttp(want);
                 auto saved=ctx.setting("mcp_key");
                 bool reset=ui.resetKey.exchange(false);
@@ -66,8 +89,6 @@ public:
                 ui.port=want;
                 ctx.log("MCP ready | "+address(want));
             }
-            if (consoleWasOn && !ui.console) ui.clearConsole();
-            consoleWasOn=ui.console;
             tickHttp([this](const char* payload){ return invoke(payload); });
         } catch (const std::exception& e) {
             shutdown(true);
@@ -78,9 +99,7 @@ public:
     void shutdown(bool pythonReady) {
         ui.target=0;
         ui.port=0;
-        ui.console=false;
-        consoleWasOn=false;
-        ui.clearConsole();
+        ui.setLevel(Level::Off);
         {
             std::lock_guard<std::mutex> guard(ui.lock);
             ui.key.clear();
@@ -90,8 +109,10 @@ public:
             invoke("reset");
             Gil gil;
             pPyDecRef(exchange);
+            if (authorize) pPyDecRef(authorize);
         }
         exchange=nullptr;
+        authorize=nullptr;
     }
 };
 } // namespace explorer_mcp

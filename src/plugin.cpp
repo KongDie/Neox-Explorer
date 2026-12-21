@@ -66,6 +66,7 @@ struct Gil {
     }
 };
 
+template<class T> static bool bind_api(HMODULE, T&, const char*);
 #include "mcp/bridge.hpp"
 #include "overlay/nxe_view.inl"
 #include "overlay/dx11.inl"
@@ -173,7 +174,7 @@ public:
     void onLoad(xmoonb::Context& ctx) override {
         ctx.listen("neox.ready");
         mcp.configure(ctx);
-        ctx.log("NeoX Explorer 1.2.0 | F7 > MCP | local HTTP");
+        ctx.log("NeoX Explorer 1.3.0 | F7 > MCP | local HTTP");
     }
 
     void onEvent(xmoonb::Context& ctx, const std::string& sender,
@@ -205,7 +206,7 @@ public:
         auto now = GetTickCount64();
         if (g_py_ready && pPyIsInit() && !(finalizing && finalizing())) {
             if (installed) service_bridge();
-            mcp.update(ctx);
+            mcp.update(ctx,python);
         }
         if (now < next) return;
         next = now + 200;
@@ -267,4 +268,4 @@ public:
         ctx.log("Explorer stopped");
     }
 };
-XMOONB_MOD(Explorer, "neoxexplorer", "NeoX Explorer", "1.2.0", "")
+XMOONB_MOD(Explorer, "neoxexplorer", "NeoX Explorer", "1.3.0", "")

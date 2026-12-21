@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <cstdint>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -11,22 +12,39 @@ struct Entry {
     std::string input, output;
     bool error;
 };
+enum class Level { Off, Review, Limited, Unrestricted };
+enum class Decision { Waiting, Approve, Reject };
+struct Review {
+    uint64_t ticket=0, expires=0;
+    std::string code, ref;
+    Decision decision=Decision::Waiting;
+};
 // Only small owned messages cross the update/render thread boundary.
 struct Control {
     std::atomic<int> target{0}, port{0}, preferred{defaultPort};
-    std::atomic<bool> console{false}, resetKey{false};
+    std::atomic<bool> resetKey{false};
+    // A new generation invalidates queued requests even after a rapid off/on.
+    std::atomic<uint64_t> generation{1}, permit{0};
     std::mutex lock;
+    Level level=Level::Off;
+    Review review;
     std::string key, notice, draft;
     std::deque<Entry> echoes, history;
-    void clearConsole() {
+    void setLevel(Level next) {
         std::lock_guard<std::mutex> guard(lock);
-        draft.clear();
+        if (next!=Level::Off && (!port || !target)) return;
+        if (level==next) return;
+        permit=0;
+        ++generation;
+        level=next;
+        review={};
+        if (next==Level::Off) draft.clear();
         echoes.clear();
         history.clear();
     }
-    void record(Entry entry, bool echo) {
+    void record(Entry entry, bool echo, uint64_t expected) {
         std::lock_guard<std::mutex> guard(lock);
-        if (!console) return;
+        if (level==Level::Off || generation!=expected) return;
         if (echo) {
             echoes.push_back(entry);
             if (echoes.size()>16) echoes.pop_front();

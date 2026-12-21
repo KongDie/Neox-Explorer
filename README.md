@@ -1,21 +1,29 @@
-# NeoX Explorer 1.2.0
+# NeoX Explorer 1.3.0
 
 **游戏内 ImGui 调试器 · 本机 MCP · Windows x64**
 
-[下载安装包](https://github.com/KongDie/Neox-Explorer/releases/download/v1.2.0/NeoxExplorer-win-x64.zip) · [单独下载 DLL](https://github.com/KongDie/Neox-Explorer/releases/download/v1.2.0/NeoxExplorer.dll) · [更新记录](CHANGELOG.md) · [DeepSeek 桌面端教程](docs/DeepSeek.md) · [Codex 和 MCP](docs/MCP.md)
+[下载 Windows x64 安装包](https://github.com/KongDie/Neox-Explorer/releases/download/v1.3.0/NeoxExplorer-win-x64.zip) · [单独下载 DLL](https://github.com/KongDie/Neox-Explorer/releases/download/v1.3.0/NeoxExplorer.dll) · [更新记录](CHANGELOG.md) · [DeepSeek 桌面端教程](docs/DeepSeek.md) · [Codex 和 MCP](docs/MCP.md)
 
-适用于 XMoonB 3.0 Preview 1。在 **F7 → MCP** 填写端口、启动本机服务。AI 可通过 [MCP](docs/MCP.md) 浏览对象、对比字段变化、计算受限表达式并提交脚本草稿。服务和控制台授权每次启动都默认关闭。
+适用于 XMoonB 3.0 Preview 1。在 **F7 → MCP** 填写端口、启动本机服务，AI 即可浏览对象、对比字段变化。服务和控制台授权每次启动都默认关闭。勾选 **Console access** 后选择执行权限，三档只影响通过 MCP 发出的控制台命令。
+
+| F7 选项 | MCP 控制台行为 |
+| --- | --- |
+| **Review all** 完全受限 | 每条命令都要在 F7 点 **Approve once**。点 **Reject** 或 45 秒未批准，命令不会执行 |
+| **Limited** 部分受限，默认 | 沿用 1.2.0 的规则。受限表达式可以直接运行，完整脚本需提交草稿后手动执行 |
+| **Unrestricted** 完全不受限 | 点 **Enable unrestricted** 确认启用后，持有令牌的本机客户端可直接运行任意 Python，无需逐条审核。代码可以修改游戏状态和文件 |
+
+AI 调用 `nxe_status` 后可从 `consoleMode` 查看当前档位。只有本机 F7 面板可以改档。切档会撤销待审命令并清空共享历史，无法撤销已执行的操作。三档下的 `nxe_console_draft` 都只提交草稿。[查看完整规则和使用示例](docs/MCP.md#控制台如何协作)。
 
 NeoX Explorer 保留原版 ImGui 面板。用 **F7** 或 **Insert** 切换显示。左侧浏览场景和搜索对象，中间检查属性、方法和执行 Python，右侧查看日志。顶部可以临时开关 MCP、单独打开 Watch、恢复面板或重置布局。
 
-![F7 的 MCP 面板显示当前端口、控制台授权和待审脚本](docs/preview-mcp.png)
+![F7 的 MCP 面板显示三档控制台权限和等待批准的命令](docs/preview-mcp.png)
 
 上图来自隔离的 DX11 测试宿主。场景和 Button 是测试对象，面板、检查器和 Python 返回值来自实际构建的插件。
 
 ## 安装与升级
 
 1. 关闭宿主，把旧的 `NeoxExplorer.dll` 备份到插件目录外。已有 [XMoonB 3.0 Preview 1](https://github.com/KongDie/XMoonB/releases/tag/v3.0.0-preview.1) 的用户保留原有框架和配置。
-2. 可单独替换 `XMoonB/plugin/NeoxExplorer.dll`，也可把 `NeoxExplorer-win-x64.zip` 解压到 `XMoonB` 文件夹。可用 [SHA256SUMS.txt](https://github.com/KongDie/Neox-Explorer/releases/download/v1.2.0/SHA256SUMS.txt) 核对下载文件。回退时关闭实例并恢复备份。
+2. 从 [v1.3.0 发布页](https://github.com/KongDie/Neox-Explorer/releases/tag/v1.3.0) 下载文件，用 [SHA256SUMS.txt](https://github.com/KongDie/Neox-Explorer/releases/download/v1.3.0/SHA256SUMS.txt) 核对校验值。可单独替换 `XMoonB/plugin/NeoxExplorer.dll`，或把 `NeoxExplorer-win-x64.zip` 解压到 `XMoonB` 文件夹。回退时关闭实例并恢复备份。
 3. 启动后等待第一帧 DX11 画面。按 **F7 / Insert** 切换显示。数据源就绪后顶部状态由 `Waiting` 变为 `Ready`。
 4. 如需 AI 连接，点 **MCP → Start server**，参考 [MCP 接入指南](docs/MCP.md)。旧版 stdio 客户端配置需改用 Streamable HTTP。旧配置中的 `mcp=1` 和 `overlay=0` 不再生效。
 
@@ -31,7 +39,7 @@ NeoX Explorer 保留原版 ImGui 面板。用 **F7** 或 **Insert** 切换显示
       └─ NeoxExplorer.dll            唯一游戏内插件，含 Python 核心
 ```
 
-**从独立窗口版升级**　请先备份旧插件，重新下载并替换同名 DLL。旧版和新版可能显示相同版本号，请核对本次发布的校验值。新版在游戏画面中显示 ImGui 面板。
+**从 1.2.0 升级**　端口、令牌和九个 MCP 工具沿用原配置。启动实例后在 F7 手动开启服务。若客户端仍显示旧版工具说明，请重新连接并调用 `nxe_status`，确认版本为 `1.3.0`。面板和内置错误提示统一使用英文，游戏对象名和脚本输出保留原文。
 
 **从旧版整合包升级**　保留原始脚本备份。由框架提供唯一的 `version.dll`，插件直接读取 DLL 内嵌的 `neox_explorer_core.py`。无需在游戏目录另放脚本。旧整合包中的六个 `tools.*.xmb.dll` 属于旧桌面工具，若仍在插件目录可移至备份目录。请保留其他模组。
 
@@ -40,7 +48,7 @@ NeoX Explorer 保留原版 ImGui 面板。用 **F7** 或 **Insert** 切换显示
 1. 在 **F7 → MCP** 填写端口，点击 **Start server**。等到 **Listening** 后用 **Copy URL** 复制地址。
 2. 在 DeepSeek Harness 打开 **插件 → 连接器 → 添加 MCP 服务器**。如果没有该标签，先在 **实验性插件** 中启用 **连接器**。
 3. 将连接方式设为 **URL**，粘贴上一步的地址。认证选择 **Bearer 令牌**，再从 F7 用 **Copy token** 复制原始令牌填入。保存并点 **测试连接**，预期显示 9 个工具。
-4. 只浏览对象时保持 **Console access** 关闭。控制台操作需另行授权。完整脚本送到 F7 审核，不会自动运行。
+4. 只浏览对象时保持 **Console access** 关闭。需要逐条审核时打开该选项并选择 **Review all**。客户端自身的工具确认设置独立生效。
 
 参阅[逐项填写示例、验证提示词和常见问题](docs/DeepSeek.md)。请妥善保管令牌，避免将其粘贴到对话或公开日志。
 
@@ -66,7 +74,7 @@ NeoX Explorer 保留原版 ImGui 面板。用 **F7** 或 **Insert** 切换显示
 
 | 日志片段 | 含义 |
 | --- | --- |
-| `neoxexplorer 1.2.0 active` | 框架已载入插件。若没有这行，检查 DLL 路径、重复插件和禁用列表。 |
+| `neoxexplorer 1.3.0 active` | 框架已载入插件。若没有这行，检查 DLL 路径、重复插件和禁用列表。 |
 | `MCP ready` | HTTP 服务已监听日志所示的本机地址。 |
 | `MCP off` | 已关闭监听，旧会话失效。 |
 | `Waiting for DX11 Present` | 等待 DX11 画面。一直停在这里时，先核对宿主渲染后端。 |
@@ -77,9 +85,9 @@ NeoX Explorer 保留原版 ImGui 面板。用 **F7** 或 **Insert** 切换显示
 
 ## 源码与构建
 
-[原版面板和数据接口](https://github.com/KongDie/Neox-Explorer/tree/v1.2.0/src/overlay/)保留原版界面，本次修改了树、模型、界面刷新和请求传输，[校验清单](https://github.com/KongDie/Neox-Explorer/blob/v1.2.0/tests/original.sha256) 用于回归核对。原版 DX11 部分拆至 [dx11.inl](https://github.com/KongDie/Neox-Explorer/blob/v1.2.0/src/overlay/dx11.inl)，[插件入口](https://github.com/KongDie/Neox-Explorer/blob/v1.2.0/src/plugin.cpp) 通过 XMoonB 接收引擎就绪事件、管理资源和日志。框架和插件分别发布。
+原版界面和数据接口位于 `src/overlay/`，`tests/original.sha256` 用于回归核对。`src/plugin.cpp` 通过 XMoonB 接收引擎就绪事件、管理资源和日志。框架和插件分别发布。
 
-**构建所需的外部文件**　公开仓库和源码 ZIP 不含 `neox_explorer_core.py`。Python 核心只随预编译 DLL 分发，DLL 资源不提供保密保护。自行构建或运行集成测试需要单独持有支持 MCP 控制台的 1.2.0 配套脚本，请将其保存在仓库外。
+**构建所需的外部文件**　公开仓库和源码 ZIP 不含 `neox_explorer_core.py`。Python 核心只随预编译 DLL 分发，DLL 资源不提供保密保护。自行构建或运行集成测试需要单独持有支持三档 MCP 控制台授权的 1.3.0 配套脚本，请将其保存在仓库外。
 
 将两个仓库并排放置，使用 Windows x64、Python 3.10+ 和 w64devkit。把工具链的 `bin` 加入 PATH 后，在插件仓库运行以下命令，将 `--core` 换成自己的原始脚本路径。
 
@@ -87,7 +95,7 @@ NeoX Explorer 保留原版 ImGui 面板。用 **F7** 或 **Insert** 切换显示
 python -B build.py --sdk ..\XMoonB\sdk --core ..\private\neox_explorer_core.py
 ```
 
-输出位于 `out/NeoxExplorer.dll` 和 `out/NeoxExplorer-win-x64.zip`。插件内嵌配套 Python 核心，ImGui、MinHook 和 C++ 运行库一起编入插件。MCP 服务端和界面实现在 [src/mcp](https://github.com/KongDie/Neox-Explorer/tree/v1.2.0/src/mcp/)。
+输出位于 `out/NeoxExplorer.dll` 和 `out/NeoxExplorer-win-x64.zip`。插件内嵌配套 Python 核心，ImGui、MinHook 和 C++ 运行库一起编入插件。MCP 服务端和界面实现在 `src/mcp/`。
 
 运行集成测试需要可创建 DX11 设备的 Windows 环境。先在 XMoonB 仓库运行 `build.cmd neox` 生成框架包，再回到插件仓库运行以下命令。
 
@@ -97,7 +105,7 @@ python -B tests/verify.py ..\XMoonB --core ..\private\neox_explorer_core.py
 
 测试仅在临时目录加载两个安装包。测试程序核对四个未改动的原版文件，逐字节比较配套脚本和 DLL 中的资源。隔离的 DX11 窗口用于检查按键切换、缩放、停止绘制和控制台。模拟场景用于验证对象增删、改名、场景替换及选中 Active Scene 时跳过耗时属性。
 
-MCP 测试在 F7 填入临时端口，检查端口占用、认证、会话、九个工具、手动分享和停服。可选的客户端测试从独立的 `out/mcp-client-test` 目录加载 Python MCP SDK，运行插件不需要此依赖。
+MCP 测试在 F7 填入临时端口，检查端口占用、认证、会话、九个工具、三档授权、手动分享和停服。设置环境变量 `NXE_TEST_REVIEW_TIMEOUT=1` 可附加 45 秒审核超时测试。可选的客户端测试从独立的 `out/mcp-client-test` 目录加载 Python MCP SDK，运行插件不需要此依赖。
 
 ## 许可
 

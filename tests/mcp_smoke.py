@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import ctypes as C
 import http.client
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -115,12 +116,12 @@ def exercise(root, engine, core, pump, data, logs, mode):
     active.api_token = "sample-redacted"
     world = sys.modules["world"]
     world.get_active_scene = lambda: active
-    with ThreadPoolExecutor(max_workers=1) as reader:
+    with ThreadPoolExecutor(max_workers=2) as reader:
         serial = 0
         session = {}
 
-        def send_http(method, body, headers):
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=7)
+        def send_http(method, body, headers, timeout=7):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
             try:
                 conn.request(method, "/mcp", body, headers)
                 response = conn.getresponse()
@@ -158,6 +159,24 @@ def exercise(root, engine, core, pump, data, logs, mode):
             assert data == result["structuredContent"] and result["isError"] == error, result
             return data
 
+        def submit_console(code, timeout=7, **extra):
+            nonlocal serial
+            serial += 1
+            body = json.dumps(dict(jsonrpc="2.0", id=serial, method="tools/call",
+                                   params=dict(name="nxe_console_eval", arguments=dict(code=code, **extra))))
+            headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token, **session}
+            return serial, reader.submit(send_http, "POST", body, headers, timeout)
+
+        def collect_console(job, error=False):
+            request_id, future = job
+            poll(future.done, pump)
+            status, _, payload = future.result()
+            assert status == 200, status
+            reply = json.loads(payload)
+            result = reply["result"]
+            assert reply["id"] == request_id and result["isError"] == error, reply
+            return result["structuredContent"]
+
         request("{}", 401, extra={"Authorization": "Bearer invalid"})
         request("{}", 403, extra={"Origin": "http://example.invalid"})
         request("{}", 403, extra={"Host": "other.invalid"})
@@ -166,23 +185,29 @@ def exercise(root, engine, core, pump, data, logs, mode):
         request("x"*33000, 413)
         init = rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                                   "clientInfo": {"name": "test", "version": "1"}})
-        assert init["result"]["serverInfo"]["version"] == "1.2.0"
+        assert init["result"]["serverInfo"]["version"] == "1.3.0"
         assert session and "error" in rpc("tools/list")
         rpc("notifications/initialized", notify=True)
         assert rpc("ping")["result"] == {}
         request(None, 405, "GET")
         tools = rpc("tools/list")["result"]["tools"]
         assert len(tools) == 9
+        hints = next(item["annotations"] for item in tools if item["name"] == "nxe_console_eval")
+        assert hints == dict(readOnlyHint=False, destructiveHint=True, openWorldHint=True)
         assert "error" in rpc("tools/call", {"name": "eval", "arguments": {"code": "1+1"}})
         status = tool("status")
         assert status["connected"] and not status["console"] and status["port"] == port, status
+        assert status["consoleMode"] == "disabled"
         tool("console_eval", code="6*7", error=True)
         tool("console_history", error=True)
         tool("console_draft", code="a=1", error=True)
         print("PASS port entry, bind conflict and retry, HTTP auth, Host, Origin, session and size limits", flush=True)
         click(440, 201)
         capture("mcp-console")
-        assert tool("status")["console"]
+        assert tool("status")["console"] and tool("status")["consoleMode"] == "partially_restricted"
+        for extra in ({"permit": 1}, {"consoleMode": "unrestricted"}, {"approve": True}):
+            tool("console_eval", code="nx_not_allowed=1", error=True, **extra)
+        assert "nx_not_allowed" not in core._console_env
         click(812, 67)
         engine.key(0x76)
         assert engine.frame(None) == 0
@@ -238,7 +263,7 @@ def exercise(root, engine, core, pump, data, logs, mode):
         click(781, 16)
         capture("mcp-draft")
         assert "nx_manual" not in core._console_env
-        click(485, 427)  # open a new tab without running it
+        click(485, 436)  # open a new tab without running it
         click(812, 67)
         click(598, 488)
         capture("mcp-script")
@@ -249,7 +274,7 @@ def exercise(root, engine, core, pump, data, logs, mode):
         frames()
         assert tool("console_history", limit=1)["items"][0]["error"]
         click(781, 16)
-        click(490, 267)  # only this explicit action shares the manual result
+        click(490, 275)  # only this explicit action shares the manual result
         shared = tool("console_history", limit=1)["items"][0]
         assert shared["source"] == "Shared from F7" and shared["output"].strip() == "42", shared
         click(440, 201)
@@ -257,6 +282,69 @@ def exercise(root, engine, core, pump, data, logs, mode):
         click(440, 201)
         assert not tool("console_history")["items"]
         print("PASS manual draft review / execute / explicit output sharing / revoke access", flush=True)
+        click(473, 229)
+        assert tool("status")["consoleMode"] == "fully_restricted"
+        job = submit_console("6 * 7")
+        # The waiting call must not occupy the engine or accept a second command.
+        assert tool("roots")["roots"]
+        assert "awaiting approval" in tool("console_eval", code="1", error=True)["error"]
+        capture("mcp-review")
+        assert not job[1].done()
+        click(480, 462)
+        assert "rejected" in collect_console(job, error=True)["error"]
+        assert not tool("console_history")["items"]
+        if mode == "python" and os.getenv("NXE_TEST_REVIEW_TIMEOUT") == "1":
+            job = submit_console("nx_expired = True", timeout=55)
+            poll(job[1].done, pump, seconds=52)
+            assert "approval timed out" in collect_console(job, error=True)["error"]
+            assert "nx_expired" not in core._console_env
+            print("PASS 45-second review deadline without execution", flush=True)
+        valid_ref = tool("children", ref=ui["ref"])["items"][0]["ref"]
+        job = submit_console("nx_runs = globals().get('nx_runs', 0) + 1\rprint(sel.getName(), nx_runs)", ref=valid_ref)
+        assert tool("roots")["roots"]
+        capture("mcp-approval")
+        assert "nx_runs" not in core._console_env
+        click(596, 462)
+        assert collect_console(job)["stdout"] == "Button 1\n"
+        assert core._console_env["sel"] is original
+        assert tool("console_history")["items"][0]["output"] == "Button 1\n"
+        assert "\nprint" in tool("console_history")["items"][0]["source"]
+        job = submit_console("nx_runs += 10")
+        assert tool("roots")["roots"]
+        rpc("notifications/cancelled", {"requestId": job[0]}, notify=True)
+        assert "cancelled" in collect_console(job, error=True)["error"]
+        job = submit_console("nx_runs += 10")
+        assert tool("roots")["roots"]
+        click(630, 229)
+        assert "changed" in collect_console(job, error=True)["error"]
+        assert core._console_env["nx_runs"] == 1 and not tool("console_history")["items"]
+        print("PASS per-command approval, rejection, cancellation, concurrent reads, mode change and ref restore", flush=True)
+
+        click(774, 229)
+        capture("mcp-confirm")
+        assert tool("status")["consoleMode"] == "partially_restricted"
+        click(605, 296)
+        capture("mcp-unrestricted")
+        assert tool("status")["consoleMode"] == "unrestricted"
+        assert tool("console_eval", code="nx_runs += 1\nprint(nx_runs)")["stdout"] == "2\n"
+        assert tool("console_eval", code="sel.getName()", ref=valid_ref)["output"] == "=> 'Button'"
+        assert "ZeroDivisionError" in tool("console_eval", code="1/0", ref=valid_ref, error=True)["error"]
+        assert core._console_env["sel"] is original
+        assert tool("console_eval", code="nx_runs" + " " * 700)["output"] == "=> 2"
+        assert "truncated" in tool("console_eval", code="print('x' * 5000)")["stdout"]
+        tool("console_eval", code="a" * 8193, error=True)
+        tool("console_eval", code="nx_runs += 10", ref="dead-0", error=True)
+        assert not tool("console_draft", code="nx_runs += 10")["executed"]
+        # Hold the timer until access has been revoked and restored.
+        job = submit_console("nx_runs += 10")
+        poll(lambda: core._mcp_task is not None)
+        click(440, 201)
+        click(440, 201)
+        assert "changed" in collect_console(job, error=True)["error"]
+        assert tool("status")["consoleMode"] == "partially_restricted"
+        tool("console_eval", code="nx_runs += 10", error=True)
+        assert core._console_env["nx_runs"] == 2
+        print("PASS unrestricted scripts, exceptions, draft-only, revocation and default reset", flush=True)
         request(None, 204, "DELETE")
         request("{}", 404)
         print("PASS live hierarchy, console opt-in, restricted expressions, readback, drafts, timeout and stale refs", flush=True)
@@ -268,14 +356,33 @@ def exercise(root, engine, core, pump, data, logs, mode):
             proc.stdin.close()
             poll(lambda: proc.poll() is not None, pump, seconds=20)
             assert proc.returncode == 0
-    click(613, 101)
-    poll(lambda: "MCP off" in logs())
+    def reconnect():
+        session.clear()
+        rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                           "clientInfo": {"name": "test", "version": "1"}})
+        rpc("notifications/initialized", notify=True)
+
+    with ThreadPoolExecutor(max_workers=2) as reader:
+        reconnect()
+        click(473, 229)
+        assert tool("status")["consoleMode"] == "fully_restricted"
+        job = submit_console("nx_runs += 10")
+        assert tool("roots")["roots"] and not job[1].done()
+        click(613, 101)
+        poll(lambda: "MCP off" in logs())
+        poll(job[1].done, pump)
+        assert core._console_env["nx_runs"] == 2
     with socket.socket() as probe:
         probe.settimeout(.25)
         assert probe.connect_ex(("127.0.0.1", port)) != 0
     click(613, 101)  # restart on the same port with the saved token
     poll(lambda: logs().count("MCP ready") == 2, pump, seconds=3)
     assert test_token(root, port) == token
+    with ThreadPoolExecutor(max_workers=1) as reader:
+        reconnect()
+        assert tool("status")["consoleMode"] == "disabled"
+        tool("console_eval", code="nx_runs += 10", error=True)
+        assert core._console_env["nx_runs"] == 2
     click(613, 101)
     poll(lambda: logs().count("MCP off") == 2, pump)
     frames()
@@ -308,8 +415,10 @@ if __name__ == "__main__":
             async with streamable_http_client(url, http_client=http) as (read, write, sid):
                 async with ClientSession(read, write) as session:
                     info = await session.initialize()
-                    assert sid() and info.serverInfo.version == "1.2.0"
+                    assert sid() and info.serverInfo.version == "1.3.0"
                     assert len((await session.list_tools()).tools) == 9
+                    status = await session.call_tool("nxe_status", {})
+                    assert status.structuredContent["consoleMode"] == "partially_restricted"
                     roots = await session.call_tool("nxe_roots", {})
                     ref = json.loads(roots.content[0].text)["roots"][0]["ref"]
                     children = await session.call_tool("nxe_children", {"ref": ref})
