@@ -3,6 +3,7 @@
 #include <d3d11.h>
 #include <dxgi.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -118,17 +119,22 @@ static bool bind_python(HMODULE h) {
 // own namespace, with a separate filename for tracebacks.
 #include "nxe_modules.inc"
 
-static std::string start_modules(void* modules) {
-    json sources = json::array();
-    for (const auto& item : python_modules)
-        sources.push_back(json::array({item.name, item.source}));
-    std::string code = python_bootstrap;
-    code += "\ntry:\n    _xmb_nxe_install(" + sources.dump() + ")\n"
-            "    _xmb_nxe_error = ''\n"
+static std::string start_modules(void* modules, bool resume) {
+    std::string code;
+    if (!resume) {
+        json sources = json::array();
+        for (const auto& item : python_modules)
+            sources.push_back(json::array({item.name, item.source}));
+        code = python_bootstrap;
+        code += "\n_xmb_nxe_startup = _xmb_nxe_install(" + sources.dump() + ")\n"
+                "del _xmb_nxe_install\n";
+    }
+    code += "try:\n"
+            "    _xmb_nxe_error = next(_xmb_nxe_startup, '')\n"
             "except Exception:\n"
             "    _xmb_nxe_error = __import__('traceback').format_exc()\n"
-            "finally:\n"
-            "    del _xmb_nxe_install\n";
+            "if _xmb_nxe_error != 'timer_pending':\n"
+            "    del _xmb_nxe_startup\n";
     if (pPyRun(code.c_str()) != 0) return "could not start Explorer Python modules";
     auto main = pPyDictGet(modules, "__main__");
     if (!main) return "Python __main__ unavailable";
@@ -151,7 +157,7 @@ class Explorer final : public xmoonb::Mod {
     bool started = false, installed = false, waiting = false, bound = false;
     explorer_mcp::Bridge mcp;
     int displayed = -1;
-    ULONGLONG next = 0, start = 0, modules_ready = 0;
+    ULONGLONG next = 0, start = 0, modules_ready = 0, timer_retry_ms = 0;
     std::wstring module;
     HMODULE python = nullptr;
 
@@ -164,7 +170,7 @@ public:
     void onLoad(xmoonb::Context& ctx) override {
         ctx.listen("neox.ready");
         mcp.configure(ctx);
-        ctx.log("NeoX Explorer 1.3.1 | F7 > MCP | local HTTP");
+        ctx.log("NeoX Explorer 1.3.1 | timer retry | F7 > MCP | local HTTP");
     }
 
     void onEvent(xmoonb::Context& ctx, const std::string& sender,
@@ -201,7 +207,8 @@ public:
         if (now < next) return;
         next = now + 200;
         if (bound && (!pPyIsInit() || (finalizing && finalizing()))) {
-            if (g_py_ready.exchange(false)) {
+            if (g_py_ready.exchange(false) || timer_retry_ms) {
+                timer_retry_ms = 0;
                 mcp.shutdown(false);
                 report(ctx, "Python stopped");
             }
@@ -228,9 +235,21 @@ public:
             // sleeping on the framework's update or the game's Python thread.
             if (!modules_ready) modules_ready = now;
             if (now - modules_ready < 2000) return;
-            waiting = false;
-            error = start_modules(mods);
+            error = start_modules(mods, timer_retry_ms != 0);
         }
+        if (error == "timer_pending") {
+            if (!timer_retry_ms) {
+                const char* reason = "Waiting for common_tools.timer (callback provider is None). Retrying automatically.";
+                ctx.log(reason);
+                add_log(1, reason);
+            }
+            timer_retry_ms = timer_retry_ms ? std::min<ULONGLONG>(timer_retry_ms * 2, 5000) : 500;
+            next = now + timer_retry_ms;
+            return;
+        }
+        if (timer_retry_ms && error.empty()) add_log(0, "Explorer engine timer ready.");
+        waiting = false;
+        timer_retry_ms = 0;
         if (!error.empty()) return report(ctx, error);
         if (installed) submit_py("roots", json::object());
         ctx.log("Explorer Python modules ready | nxe_submit / nxe_poll");
@@ -240,6 +259,10 @@ public:
         if (!started) return;
         stopped = true;
         g_py_ready = false;
+        if (timer_retry_ms && pPyIsInit() && !(finalizing && finalizing())) {
+            Gil gil;
+            pPyRun("_xmb_nxe_startup.close()\ndel _xmb_nxe_startup\n");
+        }
         mcp.shutdown(bound && pPyIsInit() && !(finalizing && finalizing()));
         if (installed) MH_DisableHook(MH_ALL_HOOKS);
         // An in-flight frame can finish its own shutdown before returning.

@@ -51,6 +51,54 @@ def mock_game():
     return callbacks
 
 
+def verify_timer_startup(install, modules):
+    callbacks = mock_game()
+    timer = sys.modules["common_tools.timer"]
+    backend = None
+
+    def add_repeat_timer(dt, callback):
+        return backend.callback(dt, callback)
+
+    def rolled_back():
+        return not any(k == "_xmb_nxe" or k.startswith("_xmb_nxe.") for k in sys.modules)
+
+    timer.addRepeatTimer = add_repeat_timer
+    startup = install(modules)
+    assert next(startup) == "timer_pending"
+    package = sys.modules["_xmb_nxe"]
+    assert not package._ready and not callbacks
+    assert next(startup) == "timer_pending" and sys.modules["_xmb_nxe"] is package
+    startup.close()
+    assert rolled_back() and not callbacks
+
+    # A different registration error must keep its traceback and stop retrying.
+    startup = install(modules)
+    assert next(startup) == "timer_pending"
+    backend = object()
+    try:
+        next(startup)
+    except AttributeError as exc:
+        assert "'object' object has no attribute 'callback'" in str(exc)
+    else:
+        raise AssertionError("unexpected timer error was ignored")
+    assert rolled_back() and not callbacks
+
+    # Some hosts finish loading by publishing a new module instead of filling
+    # in the original callback provider. Keep the console binding in sync.
+    backend = None
+    startup = install(modules)
+    assert next(startup) == "timer_pending"
+    replacement = types.ModuleType("common_tools.timer")
+    replacement.addRepeatTimer = lambda dt, cb: callbacks.append((dt, cb))
+    sys.modules["common_tools"].timer = sys.modules["common_tools.timer"] = replacement
+    assert next(startup, None) is None
+    package = sys.modules["_xmb_nxe"]
+    assert package._ready and package.state.env["timer"] is replacement
+    assert next(install(modules), None) is None
+    assert callbacks == [(.02, package.dispatch._pump)]
+    print("PASS waiting for timer / cancel / unrelated error / replaced timer module", flush=True)
+
+
 def verify_handlers(pkg, pump):
     def query(action, **payload):
         pkg.dispatch.nxe_submit(702, action, json.dumps(payload))
@@ -232,6 +280,17 @@ def exercise_panels(engine, pkg, pump, data, history):
 
 def smoke(game, mode):
     callbacks = mock_game()
+    if mode in ("worker", "timer_stop"):
+        attempts = []
+        backend = None
+        timer = sys.modules["common_tools.timer"]
+        register = timer.addRepeatTimer
+
+        def delayed_timer(dt, callback):
+            attempts.append((time.monotonic(), callback))
+            return backend.callback(dt, callback)
+
+        timer.addRepeatTimer = delayed_timer
     if mode == "worker":
         del sys.modules["game_kernel"]
     root = game / "XMoonB"
@@ -262,6 +321,16 @@ def smoke(game, mode):
             assert "starting on native worker" in logs()
         elif mode == "python":
             assert "starting on Python main thread" in logs()
+        if mode in ("worker", "timer_stop"):
+            wait(lambda: "Waiting for common_tools.timer" in logs())
+            assert not callbacks and not sys.modules["_xmb_nxe"]._ready
+            assert "nxe_submit / nxe_poll" not in logs()
+            assert engine.frame(None) > 10000
+            if mode == "timer_stop":
+                return
+            wait(lambda: len(attempts) >= 2)
+            assert attempts[1][0] - attempts[0][0] >= .4
+            backend = types.SimpleNamespace(callback=register)
         if mode == "off":
             assert "Python=off" in logs() and not callbacks
         else:
@@ -271,9 +340,14 @@ def smoke(game, mode):
         if callbacks:
             pkg = sys.modules["_xmb_nxe"]
             assert pkg._ready and not hasattr(sys.modules["__main__"], "_xmb_nxe_core")
+            assert not hasattr(sys.modules["__main__"], "_xmb_nxe_startup")
             assert callbacks[0][1] is pkg.dispatch._pump
             if mode == "worker":
+                assert logs().count("Waiting for common_tools.timer") == 1
+                assert "Traceback" not in logs() and len(attempts) == 3
+                assert all(cb is pkg.dispatch._pump for _, cb in attempts)
                 assert pkg.state.env["GK"] is None and "game_kernel" not in sys.modules
+                print("PASS delayed timer / same pump / one registration", flush=True)
             pump = callbacks[0][1]
             history = []
             for name, handler in list(pkg.dispatch._HANDLERS.items()):
@@ -312,6 +386,10 @@ def smoke(game, mode):
             wait(lambda: loader.XMoonB_Status() in (-1, 2))
             assert loader.XMoonB_Status() == 2
             assert engine.frame(None) == 0
+            if mode == "timer_stop":
+                assert not callbacks and "_xmb_nxe" not in sys.modules
+                assert not hasattr(sys.modules["__main__"], "_xmb_nxe_startup")
+                print("PASS stop while waiting for callback provider", flush=True)
         finally:
             print(logs(), flush=True)
             engine.finish()
@@ -359,12 +437,13 @@ def verify_modules(build, dll, contents):
     exec(sources["bootstrap"], namespace)
     install = namespace["_xmb_nxe_install"]
     try:
-        install([("first", "flag = True"), ("broken", "raise ValueError('broken')")])
+        next(install([("first", "flag = True"), ("broken", "raise ValueError('broken')")]))
     except ValueError as exc:
         assert str(exc) == "broken"
     else:
         raise AssertionError("failed module import was ignored")
     assert not any(k == "_xmb_nxe" or k.startswith("_xmb_nxe.") for k in sys.modules)
+    verify_timer_startup(install, [(name, sources[name]) for name in build.MODULES])
     print(f"PASS {len(build.MODULES)} modules, rollback and resource layout", flush=True)
 
 
@@ -392,7 +471,7 @@ def verify(framework, out):
                         "-ld3d11", "-ldxgi", "-o", game / "neox_engine.dll"], check=True)
         plugin = root / "plugin"
         (root / "config").mkdir(exist_ok=True)
-        for mode in ("python", "worker", "off", "disabled", "collision", "unmarked"):
+        for mode in ("python", "worker", "timer_stop", "off", "disabled", "collision", "unmarked"):
             print("Testing", mode, flush=True)
             settings = ("[NeoX]\nEnabled=1\nSettleMs=10\nTickMs=16\nTimeoutMs=10000\n"
                         f"PythonModule=python{sys.version_info.major}{sys.version_info.minor}.dll\n")

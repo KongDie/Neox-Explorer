@@ -82,6 +82,7 @@ NeoX Explorer 保留原版 ImGui 面板。用 **F7** 或 **Insert** 切换显示
 | `MCP off` | 已关闭监听，旧会话失效。 |
 | `Waiting for DX11 Present` | 等待 DX11 画面。一直停在这里时，先核对宿主渲染后端。 |
 | `ImGui visible` 或 `ImGui hidden` | 已在 DX11 画面显示或隐藏面板。试按 Insert 可检查 F7 是否被占用。 |
+| `Waiting for common_tools.timer` | 宿主定时器的回调对象仍为 `None`。带 `timer retry` 标记的构建会自动重试，间隔从 0.5 秒逐步增加到 5 秒。面板可继续使用，数据源保持 `Waiting`。 |
 | `Explorer Python modules ready` | 已加载调试模块并注册引擎定时器。若出现导入错误，检查日志中的缺失模块。 |
 
 `Python not pumping callbacks, using native worker` 表示框架切换了启动线程。此时仍可以通过原版引擎定时器处理对象树和控制台请求。

@@ -1,6 +1,7 @@
 """Route GUI and MCP work to the host timer without sharing reply queues."""
 import json
 import queue
+import sys
 import traceback
 
 from .console import evaluate
@@ -88,4 +89,20 @@ def nxe_poll():
 
 
 def start():
-    host.timer.addRepeatTimer(0.02, _pump)
+    # A host may replace the early timer module while initialization is pending.
+    timer = sys.modules.get("common_tools.timer")
+    if timer is None:
+        return False
+    try:
+        timer.addRepeatTimer(0.02, _pump)
+    except AttributeError as exc:
+        # Older embedded interpreters only expose the exception text.
+        if getattr(exc, "name", None) is not None:
+            if exc.name != "callback" or exc.obj is not None:
+                raise
+        elif str(exc) != "'NoneType' object has no attribute 'callback'":
+            raise
+        return False
+    # addRepeatTimer may return None on success. Only an exception indicates failure.
+    host.timer = env["timer"] = timer
+    return True
